@@ -825,7 +825,7 @@ dwarf_expr_context::fetch (int n)
 
 /* See expr.h.  */
 
-gdb::array_view<const gdb_byte>
+gdb::span<const gdb_byte>
 dwarf_expr_context::get_frame_base ()
 {
   ensure_have_frame (this->m_frame, "DW_OP_fbreg");
@@ -1031,11 +1031,6 @@ dwarf_expr_context::fetch_result (struct type *type, struct type *subobj_type,
     }
   else
     {
-      /* If AS_LVAL is false, means that the implicit conversion
-	 from a location description to value is expected.  */
-      if (!as_lval)
-	this->m_location = DWARF_VALUE_STACK;
-
       switch (this->m_location)
 	{
 	case DWARF_VALUE_REGISTER:
@@ -1070,21 +1065,26 @@ dwarf_expr_context::fetch_result (struct type *type, struct type *subobj_type,
 	  break;
 
 	case DWARF_VALUE_MEMORY:
-	  {
-	    struct type *ptr_type;
-	    CORE_ADDR address = this->fetch_address (0);
-	    bool in_stack_memory = this->fetch_in_stack_memory (0);
+	  /* If AS_LVAL is true, handle this memory location normally.
+	     Otherwise, fall through to DWARF_VALUE_STACK and treat
+	     the value on the DWARF stack as a plain value, not a
+	     memory location description.  */
+	  if (as_lval)
+	    {
+	      struct type *ptr_type;
+	      CORE_ADDR address = this->fetch_address (0);
+	      bool in_stack_memory = this->fetch_in_stack_memory (0);
 
-	    /* DW_OP_deref_size (and possibly other operations too) may
-	       create a pointer instead of an address.  Ideally, the
-	       pointer to address conversion would be performed as part
-	       of those operations, but the type of the object to
-	       which the address refers is not known at the time of
-	       the operation.  Therefore, we do the conversion here
-	       since the type is readily available.  */
+	      /* DW_OP_deref_size (and possibly other operations too) may
+		 create a pointer instead of an address.  Ideally, the
+		 pointer to address conversion would be performed as part
+		 of those operations, but the type of the object to
+		 which the address refers is not known at the time of
+		 the operation.  Therefore, we do the conversion here
+		 since the type is readily available.  */
 
-	    switch (subobj_type->code ())
-	      {
+	      switch (subobj_type->code ())
+		{
 		case TYPE_CODE_FUNC:
 		case TYPE_CODE_METHOD:
 		  ptr_type = builtin_type (arch)->builtin_func_ptr;
@@ -1092,16 +1092,16 @@ dwarf_expr_context::fetch_result (struct type *type, struct type *subobj_type,
 		default:
 		  ptr_type = builtin_type (arch)->builtin_data_ptr;
 		  break;
-	      }
-	    address = value_as_address (value_from_pointer (ptr_type, address));
+		}
+	      address = value_as_address (value_from_pointer (ptr_type, address));
 
-	    retval = value_at_lazy (subobj_type, address + subobj_offset,
-				    m_frame);
-	    if (in_stack_memory)
-	      retval->set_stack (true);
-	  }
-	  break;
-
+	      retval = value_at_lazy (subobj_type, address + subobj_offset,
+				      m_frame);
+	      if (in_stack_memory)
+		retval->set_stack (true);
+	      break;
+	    }
+	  [[fallthrough]];
 	case DWARF_VALUE_STACK:
 	  {
 	    value *val = this->fetch (0);
@@ -1118,8 +1118,8 @@ dwarf_expr_context::fetch_result (struct type *type, struct type *subobj_type,
 	    if (gdbarch_byte_order (arch) == BFD_ENDIAN_BIG)
 	      subobj_offset += n - max;
 
-	    copy (val->contents_all ().slice (subobj_offset, len),
-		  retval->contents_raw ());
+	    gdb::copy (val->contents_all ().subspan (subobj_offset, len),
+		       retval->contents_raw ());
 	  }
 	  break;
 
@@ -1158,7 +1158,7 @@ dwarf_expr_context::fetch_result (struct type *type, struct type *subobj_type,
 /* See expr.h.  */
 
 value *
-dwarf_expr_context::evaluate (gdb::array_view<const gdb_byte> expr,
+dwarf_expr_context::evaluate (gdb::span<const gdb_byte> expr,
 			      bool as_lval, dwarf2_per_cu *per_cu,
 			      const frame_info_ptr &frame,
 			      const struct property_addr_info *addr_info,
@@ -1327,7 +1327,7 @@ dwarf_expr_context::add_piece (ULONGEST size, ULONGEST offset,
 /* Evaluate the expression EXPR.  */
 
 void
-dwarf_expr_context::eval (gdb::array_view<const gdb_byte> expr)
+dwarf_expr_context::eval (gdb::span<const gdb_byte> expr)
 {
   int old_recursion_depth = this->m_recursion_depth;
 
@@ -1382,7 +1382,7 @@ dwarf_expr_require_composition (const gdb_byte *op_ptr, const gdb_byte *op_end,
 {
   if (op_ptr != op_end && *op_ptr != DW_OP_piece && *op_ptr != DW_OP_bit_piece
       && *op_ptr != DW_OP_GNU_uninit)
-    error (_("DWARF-2 expression error: `%s' operations must be "
+    error (_("DWARF-2 expression error: \"%s\" operations must be "
 	     "used either alone or in conjunction with DW_OP_piece "
 	     "or DW_OP_bit_piece."),
 	   op_name);
@@ -1408,7 +1408,7 @@ base_types_equal_p (struct type *t1, struct type *t2)
    DWARF register number.  Otherwise return -1.  */
 
 int
-dwarf_block_to_dwarf_reg (gdb::array_view<const gdb_byte> block)
+dwarf_block_to_dwarf_reg (gdb::span<const gdb_byte> block)
 {
   uint64_t dwarf_reg;
   const gdb_byte *buf = block.data ();
@@ -1453,7 +1453,7 @@ dwarf_block_to_dwarf_reg (gdb::array_view<const gdb_byte> block)
    DW_OP_deref_size.  */
 
 int
-dwarf_block_to_dwarf_reg_deref (gdb::array_view<const gdb_byte> block,
+dwarf_block_to_dwarf_reg_deref (gdb::span<const gdb_byte> block,
 				CORE_ADDR *deref_size_return)
 {
   uint64_t dwarf_reg;
@@ -1513,7 +1513,7 @@ dwarf_block_to_dwarf_reg_deref (gdb::array_view<const gdb_byte> block,
 /* See expr.h.  */
 
 bool
-dwarf_block_to_fb_offset (gdb::array_view<const gdb_byte> block,
+dwarf_block_to_fb_offset (gdb::span<const gdb_byte> block,
 			  CORE_ADDR *fb_offset_return)
 {
   int64_t fb_offset;
@@ -1541,7 +1541,7 @@ dwarf_block_to_fb_offset (gdb::array_view<const gdb_byte> block,
 
 bool
 dwarf_block_to_sp_offset (struct gdbarch *gdbarch,
-			  gdb::array_view<const gdb_byte> block,
+			  gdb::span<const gdb_byte> block,
 			  CORE_ADDR *sp_offset_return)
 {
   uint64_t dwarf_reg;
@@ -1606,7 +1606,7 @@ trivial_entry_value (frame_info_ptr frame)
    object, evaluate the expression EXPR.  */
 
 void
-dwarf_expr_context::execute_stack_op (gdb::array_view<const gdb_byte> expr)
+dwarf_expr_context::execute_stack_op (gdb::span<const gdb_byte> expr)
 {
   gdbarch *arch = this->m_per_objfile->objfile->arch ();
   bfd_endian byte_order = gdbarch_byte_order (arch);
@@ -2016,7 +2016,8 @@ dwarf_expr_context::execute_stack_op (gdb::array_view<const gdb_byte> expr)
 	case DW_OP_deref_type:
 	case DW_OP_GNU_deref_type:
 	  {
-	    int addr_size = (op == DW_OP_deref ? this->m_addr_size : *op_ptr++);
+	    int deref_size
+	      = (op == DW_OP_deref ? this->m_addr_size : *op_ptr++);
 	    CORE_ADDR addr = fetch_address (0);
 	    struct type *type;
 
@@ -2027,11 +2028,16 @@ dwarf_expr_context::execute_stack_op (gdb::array_view<const gdb_byte> expr)
 		op_ptr = safe_read_uleb128 (op_ptr, op_end, &uoffset);
 		cu_offset type_die_cu_off = (cu_offset) uoffset;
 		type = get_base_type (type_die_cu_off);
+		if (type->length () != deref_size)
+		  error (_("%s has dereference size %d, but its "
+			   "type has size %s"),
+			 get_DW_OP_name (op), deref_size,
+			 pulongest (type->length ()));
 	      }
 	    else
 	      type = address_type;
 
-	    result_val = this->deref (addr, addr_size, type);
+	    result_val = this->deref (addr, deref_size, type);
 	    break;
 	  }
 
@@ -2356,27 +2362,61 @@ dwarf_expr_context::execute_stack_op (gdb::array_view<const gdb_byte> expr)
 	    if (op_ptr + len > op_end)
 	      error (_("DW_OP_entry_value: too few bytes available."));
 
-	    auto entry_value_expr = gdb::make_array_view (op_ptr, len);
+	    auto entry_value_expr = gdb::make_span (op_ptr, len);
+	    op_ptr += len;
+
+	    if (trivial_entry_value (this->m_frame))
+	      {
+		/* Rather than create a whole new context, we simply back up
+		   the current stack locally and install a new empty stack,
+		   then reset it afterwards, effectively erasing whatever
+		   the recursive call put there.  */
+		std::vector<dwarf_stack_value> saved_stack = std::move (this->m_stack);
+		SCOPE_EXIT { this->m_stack = std::move (saved_stack); };
+		this->m_stack.clear ();
+
+		/* Back up the location as DW_OP_entry_value might appear as
+		   part of some complex expression that has already set a
+		   non-memory location.  We don't need to reset m_location
+		   back to a default value though as calling eval does that
+		   for us.  */
+		scoped_restore restore_m_location = make_scoped_restore (&this->m_location);
+
+		/* Back up, and arrange to restore, the saved pieces vector
+		   as this is referenced by the fetch_result call below.  It
+		   would be unusual for DW_OP_entry_value to appear within a
+		   composite location, but it's easy enough to handle this
+		   case correctly, so let's do that.  */
+		std::vector<dwarf_expr_piece> saved_pieces = std::move (this->m_pieces);
+		SCOPE_EXIT { this->m_pieces = std::move (saved_pieces); };
+		this->m_pieces.clear ();
+
+		/* By this point m_initialized must be true, there is no point
+		   backing this up and restoring it as evaluating
+		   ENTRY_VALUE_EXPR will just set this to true again.  */
+		gdb_assert (this->m_initialized);
+
+		/* Evaluate the entry expression.  */
+		eval (entry_value_expr);
+
+		/* After evaluating ENTRY_VALUE_EXPR m_initialized should
+		   still be true.  */
+		gdb_assert (this->m_initialized);
+
+		/* The DWARF spec says the entry value block can contain
+		   either a DWARF expression or a register location
+		   description.  Pass as_lval=false here so that
+		   DWARF_VALUE_MEMORY locations will be treated as
+		   DWARF_VALUE_STACK, treating the expression as a value,
+		   not a location.  */
+		result_val = fetch_result (address_type, address_type, 0,
+					   false);
+		break;
+	      }
+
 	    kind_u.dwarf_reg = dwarf_block_to_dwarf_reg (entry_value_expr);
 	    if (kind_u.dwarf_reg != -1)
 	      {
-		op_ptr += len;
-
-		if (trivial_entry_value (this->m_frame))
-		  {
-		    /* We can assume that DW_OP_entry_value (expr) == expr.
-		       Handle DW_OP_regx, place register value on the
-		       stack.  */
-		    gdbarch *f_arch = get_frame_arch (this->m_frame);
-		    int dwarf_regnum = kind_u.dwarf_reg;
-		    int gdb_regnum
-		      = dwarf_reg_to_regnum_or_error (f_arch, dwarf_regnum);
-		    result_val
-		      = value_from_register (address_type, gdb_regnum,
-					     this->m_frame);
-		    break;
-		  }
-
 		this->push_dwarf_reg_entry_value (CALL_SITE_PARAMETER_DWARF_REG,
 						  kind_u,
 						  -1 /* deref_size */);
@@ -2389,17 +2429,6 @@ dwarf_expr_context::execute_stack_op (gdb::array_view<const gdb_byte> expr)
 	      {
 		if (deref_size == -1)
 		  deref_size = this->m_addr_size;
-		op_ptr += len;
-
-		if (trivial_entry_value (this->m_frame))
-		  {
-		    /* We can assume that DW_OP_entry_value (expr) == expr.
-		       Handle as DW_OP_bregx;DW_OP_deref_size.  */
-		    CORE_ADDR addr
-		      = read_addr_from_reg (this->m_frame, kind_u.dwarf_reg);
-		    result_val = this->deref (addr, deref_size);
-		    break;
-		  }
 
 		this->push_dwarf_reg_entry_value (CALL_SITE_PARAMETER_DWARF_REG,
 						  kind_u, deref_size);

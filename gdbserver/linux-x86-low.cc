@@ -114,7 +114,7 @@ public:
 
   bool supports_z_point_type (char z_type) override;
 
-  void process_qsupported (gdb::array_view<const char * const> features) override;
+  void process_qsupported (gdb::span<const char * const> features) override;
 
   bool supports_tracepoints () override;
 
@@ -260,7 +260,9 @@ static const int x86_64_regmap[] =
   -1, -1, -1, -1, -1, -1, -1, -1,
   -1, -1, -1, -1, -1, -1, -1, -1,
   -1,					/* pkru  */
-  -1					/* CET user mode register PL3_SSP.  */
+  -1,					/* CET user mode register PL3_SSP.  */
+  -1, -1, -1, -1, -1, -1, -1, -1,       /* r16...r31 (APX).  */
+  -1, -1, -1, -1, -1, -1, -1, -1,
 };
 
 #define X86_64_NUM_REGS (sizeof (x86_64_regmap) / sizeof (x86_64_regmap[0]))
@@ -1066,7 +1068,7 @@ x86_target::update_xmltarget ()
    PTRACE_GETREGSET.  */
 
 void
-x86_target::process_qsupported (gdb::array_view<const char * const> features)
+x86_target::process_qsupported (gdb::span<const char * const> features)
 {
   /* Return if gdb doesn't support XML.  If gdb sends "xmlRegisters="
      with "i386" in qSupported query, it supports x86 XML target

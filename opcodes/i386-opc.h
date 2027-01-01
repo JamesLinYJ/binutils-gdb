@@ -213,6 +213,12 @@ enum i386_cpu
   CpuAVX10_1_AUX,
   /* AVX10 V2 Auxiliary Instructions support required.  */
   CpuAVX10_V2_AUX,
+  /* x86 AVX10.3 Instructions support required.  */
+  CpuAVX10_3,
+  /* x86 AVX10_BMM Instructions support required.  */
+  CpuAVX10_BMM,
+  /* AVX10_VPMLDSABFLYDQ Instructions support required.  */
+  CpuVPMLDSABFLYDQ,
   /* TDX Instructions support required.  */
   CpuTDX,
   /* Intel AVX VNNI Instructions support required.  */
@@ -247,6 +253,10 @@ enum i386_cpu
   CpuMSR_IMM,
   /* Intel MOVRS Instructions support required.  */
   CpuMOVRS,
+  /* USER_DOITM / SUP_DOITM Instructions support required.  */
+  CpuDOITM,
+  /* Intel BHI_CTRL instruction support required.  */
+  CpuBHI_CTRL,
   /* mwaitx instruction required */
   CpuMWAITX,
   /* Clzero instruction required */
@@ -260,6 +270,14 @@ enum i386_cpu
   /* CET instructions support required */
   CpuIBT,
   CpuSHSTK,
+  /* ACE V2 instructions support required.  */
+  CpuACE_V2,
+  /* ACE_OP_FP16 instructions support required.  */
+  CpuACE_OP_FP16,
+  /* ACE_OP_FP32 instructions support required.  */
+  CpuACE_OP_FP32,
+  /* ACE_OP_FP64 instructions support required.  */
+  CpuACE_OP_FP64,
   /* AMX-INT8 instructions required */
   CpuAMX_INT8,
   /* AMX-BF16 instructions required */
@@ -278,6 +296,8 @@ enum i386_cpu
   CpuAMX_AVX512,
   /* AMX-TILE instructions required */
   CpuAMX_TILE,
+  /* Tile management instructions required (internal). */
+  CpuTILE,
   /* GFNI instructions required */
   CpuGFNI,
   /* VAES instructions required */
@@ -367,6 +387,8 @@ enum i386_cpu
   CpuAVX10_2,
   /* Intel AMX-TRANSPOSE Instructions support required.  */
   CpuAMX_TRANSPOSE,
+  /* ACE V1 instructions support required.  */
+  CpuACE_V1,
   /* Not supported in the 64bit mode  */
   CpuNo64,
 
@@ -405,6 +427,7 @@ enum i386_cpu
 		   cpuapx_f:1, \
 		   cpuavx10_2:1, \
 		   cpuamx_transpose:1, \
+		   cpuace_v1:1, \
       /* NOTE: This field needs to remain last. */ \
 		   cpuno64:1
 
@@ -519,6 +542,9 @@ typedef union i386_cpu_flags
       unsigned int cpuavx512_bmm:1;
       unsigned int cpuavx10_1_aux:1;
       unsigned int cpuavx10_v2_aux:1;
+      unsigned int cpuavx10_3:1;
+      unsigned int cpuavx10_bmm:1;
+      unsigned int cpuvpmldsabflydq:1;
       unsigned int cputdx:1;
       unsigned int cpuavx_vnni:1;
       unsigned int cpuavx512_fp16:1;
@@ -536,6 +562,8 @@ typedef union i386_cpu_flags
       unsigned int cpuuser_msr:1;
       unsigned int cpumsr_imm:1;
       unsigned int cpumovrs:1;
+      unsigned int cpudoitm:1;
+      unsigned int cpubhi_ctrl:1;
       unsigned int cpumwaitx:1;
       unsigned int cpuclzero:1;
       unsigned int cpuospke:1;
@@ -543,6 +571,10 @@ typedef union i386_cpu_flags
       unsigned int cpuptwrite:1;
       unsigned int cpuibt:1;
       unsigned int cpushstk:1;
+      unsigned int cpuace_v2:1;
+      unsigned int cpuace_op_fp16:1;
+      unsigned int cpuace_op_fp32:1;
+      unsigned int cpuace_op_fp64:1;
       unsigned int cpuamx_int8:1;
       unsigned int cpuamx_bf16:1;
       unsigned int cpuamx_fp16:1;
@@ -552,6 +584,7 @@ typedef union i386_cpu_flags
       unsigned int cpuamx_movrs:1;
       unsigned int cpuamx_avx512:1;
       unsigned int cpuamx_tile:1;
+      unsigned int cputile:1;
       unsigned int cpugfni:1;
       unsigned int cpuvaes:1;
       unsigned int cpuvpclmulqdq:1;

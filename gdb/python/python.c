@@ -614,14 +614,14 @@ gdbpy_parameter (PyObject *self, PyObject *args)
 
   if (cmd == CMD_LIST_AMBIGUOUS)
     return PyErr_Format (PyExc_RuntimeError,
-			 _("Parameter `%s' is ambiguous."), arg);
+			 _("Parameter \"%s\" is ambiguous."), arg);
   else if (!found)
     return PyErr_Format (PyExc_RuntimeError,
-			 _("Could not find parameter `%s'."), arg);
+			 _("Could not find parameter \"%s\"."), arg);
 
   if (!cmd->var.has_value ())
     return PyErr_Format (PyExc_RuntimeError,
-			 _("`%s' is not a parameter."), arg);
+			 _("\"%s\" is not a parameter."), arg);
 
   return gdbpy_parameter_value (*cmd->var);
 }
@@ -848,7 +848,7 @@ gdbpy_rbreak (PyObject *self, PyObject *args, PyObject *kw)
       minsyms_p = cmp;
     }
 
-  global_symbol_searcher spec (SEARCH_FUNCTION_DOMAIN, regex);
+  global_symbol_searcher spec (symbol_search_kind::FUNCTION, regex);
 
   /* The "symtabs" keyword is any Python iterable object that returns
      a gdb.Symtab on each iteration.  If specified, iterate through
@@ -991,21 +991,17 @@ gdbpy_decode_line (PyObject *self, PyObject *args)
     locspec = string_to_location_spec_basic (&arg, current_language,
 					     symbol_name_match_type::WILD);
 
-  std::vector<symtab_and_line> decoded_sals;
-  symtab_and_line def_sal;
-  gdb::array_view<symtab_and_line> sals;
+  std::vector<symtab_and_line> sals;
   try
     {
       if (locspec != NULL)
-	{
-	  decoded_sals = decode_line_1 (locspec.get (), 0, NULL, NULL, 0);
-	  sals = decoded_sals;
-	}
+	sals = decode_line_1 (locspec.get (), 0, nullptr, nullptr, 0);
       else
 	{
 	  set_default_source_symtab_and_line ();
-	  def_sal = get_current_source_symtab_and_line (current_program_space);
-	  sals = def_sal;
+	  symtab_and_line def_sal
+	    = get_current_source_symtab_and_line (current_program_space);
+	  sals.emplace_back (std::move (def_sal));
 	}
     }
   catch (const gdb_exception &ex)
@@ -2531,7 +2527,7 @@ catch_python_fatal (int signum)
   throw_exception_sjlj (gdb_exception {RETURN_ERROR, GENERIC_ERROR});
 }
 
-/* Call Py_Initialize (), and return true if successful.   */
+/* Call Py_Initialize (), and return true if successful.  */
 
 static bool
 py_initialize_catch_abort ()
@@ -2826,9 +2822,19 @@ test_python ()
 
   saw_exception = false;
   {
+    auto raise_sigint = [] ()
+      {
+#ifdef __MINGW32__
+	/* On MinGW, raise (SIGINT) terminates GDB, so call the sigint handler
+	   directly.  */
+	handle_sigint (SIGINT);
+#else
+	raise (SIGINT);
+#endif
+      };
+
     scoped_restore save_hook
-      = make_scoped_restore (&hook_set_active_ext_lang,
-			     []() { raise (SIGINT); });
+      = make_scoped_restore (&hook_set_active_ext_lang, raise_sigint);
     try
       {
 	CMD (output);
@@ -2930,7 +2936,7 @@ message == an error message without a stack will be printed."),
 Set whether the Python interpreter should ignore environment variables."), _("\
 Show whether the Python interpreter showlist ignore environment variables."), _("\
 When enabled GDB's Python interpreter will ignore any Python related\n\
-flags in the environment.  This is equivalent to passing `-E' to a\n\
+flags in the environment.  This is equivalent to passing \"-E\" to a\n\
 python executable."),
 			   set_python_ignore_environment,
 			   show_python_ignore_environment,
@@ -3027,7 +3033,7 @@ do_initialize (const struct extension_language_defn *extlang)
       /* This is passed in one call to warning so that blank lines aren't
 	 inserted between each line of text.  */
       warning (_("\n"
-		 "Could not load the Python gdb module from `%s'.\n"
+		 "Could not load the Python gdb module from \"%s\".\n"
 		 "Limited Python support is available from the _gdb module.\n"
 		 "Suggest passing --data-directory=/path/to/gdb/data-directory."),
 	       gdb_pythondir.c_str ());
@@ -3148,15 +3154,15 @@ Arguments (also strings) are passed to the command." },
   { "current_objfile", gdbpy_get_current_objfile, METH_NOARGS,
     "Return the current Objfile being loaded, or None." },
 
-  { "newest_frame", gdbpy_newest_frame, METH_NOARGS,
+  noargs_function<gdbpy_newest_frame> ("newest_frame",
     "newest_frame () -> gdb.Frame.\n\
-Return the newest frame object." },
-  { "selected_frame", gdbpy_selected_frame, METH_NOARGS,
+Return the newest frame object."),
+  noargs_function<gdbpy_selected_frame> ("selected_frame",
     "selected_frame () -> gdb.Frame.\n\
-Return the selected frame object." },
-  { "frame_stop_reason_string", gdbpy_frame_stop_reason_string, METH_VARARGS,
+Return the selected frame object."),
+  varargs_function<gdbpy_frame_stop_reason_string> ("frame_stop_reason_string",
     "stop_reason_string (Integer) -> String.\n\
-Return a string explaining unwind stop reason." },
+Return a string explaining unwind stop reason."),
 
   { "start_recording", gdbpy_start_recording, METH_VARARGS,
     "start_recording ([method] [, format]) -> gdb.Record.\n\
@@ -3178,7 +3184,7 @@ Return a Type corresponding to the given name." },
     "lookup_symbol (name [, block] [, domain]) -> (symbol, is_field_of_this)\n\
 Return a tuple with the symbol corresponding to the given name (or None) and\n\
 a boolean indicating if name is a field of the current implied argument\n\
-`this' (when the current language is object-oriented)."),
+\"this\" (when the current language is object-oriented)."),
   varargs_function<gdbpy_lookup_global_symbol> ("lookup_global_symbol",
     "lookup_global_symbol (name [, domain]) -> symbol\n\
 Return the symbol corresponding to the given name (or None)."),
@@ -3264,13 +3270,13 @@ Set the value of the convenience variable $NAME." },
 Register a TUI window constructor."),
 #endif	/* TUI */
 
-  { "architecture_names", gdbpy_all_architecture_names, METH_NOARGS,
+  noargs_function<gdbpy_all_architecture_names> ("architecture_names",
     "architecture_names () -> List.\n\
-Return a list of all the architecture names GDB understands." },
+Return a list of all the architecture names GDB understands."),
 
-  { "connections", gdbpy_connections, METH_NOARGS,
+  noargs_function<gdbpy_connections> ("connections",
     "connections () -> List.\n\
-Return a list of gdb.TargetConnection objects." },
+Return a list of gdb.TargetConnection objects."),
 
   { "format_address", (PyCFunction) gdbpy_format_address,
     METH_VARARGS | METH_KEYWORDS,

@@ -85,6 +85,14 @@ is_current_thread (const thread_info *thr)
   return thr == current_thread_;
 }
 
+/* See gdbthread.h.  */
+
+bool
+has_current_thread ()
+{
+  return current_thread_ != nullptr;
+}
+
 struct thread_info*
 inferior_thread (void)
 {
@@ -188,7 +196,7 @@ clear_thread_inferior_resources (struct thread_info *tp)
 
   bpstat_clear (&tp->control.stop_bpstat);
 
-  btrace_teardown (tp);
+  clear_btrace_resources (tp);
 
   thread_cancel_execution_command (tp);
 
@@ -592,7 +600,7 @@ find_thread_id (struct inferior *inf, int thr_num)
 /* See gdbthread.h.  */
 
 struct thread_info *
-find_thread_by_handle (gdb::array_view<const gdb_byte> handle,
+find_thread_by_handle (gdb::span<const gdb_byte> handle,
 		       struct inferior *inf)
 {
   return target_thread_handle_to_thread_info (handle.data (),
@@ -670,9 +678,13 @@ any_non_exited_thread_of_inferior (inferior *inf)
 {
   gdb_assert (inf->pid != 0);
 
-  /* Prefer the current thread, if there's one.  */
+  /* Prefer the current thread, if there's one and it hasn't exited.  */
   if (inf == current_inferior () && inferior_ptid != null_ptid)
-    return inferior_thread ();
+    {
+      if (thread_info *curr_thr = inferior_thread ();
+	  curr_thr->state () != THREAD_EXITED)
+	return curr_thr;
+    }
 
   for (thread_info &tp : inf->non_exited_threads ())
     return &tp;
@@ -1374,11 +1386,11 @@ print_thread_info_1 (struct ui_out *uiout, const char *requested_threads,
 
       if (inferior_ptid != null_ptid && current_exited)
 	uiout->message ("\n\
-The current thread <Thread ID %s> has terminated.  See `help thread'.\n",
+The current thread <Thread ID %s> has terminated.  See \"help thread\".\n",
 			print_thread_id (inferior_thread ()));
       else if (any_thread && inferior_ptid == null_ptid)
 	uiout->message ("\n\
-No selected thread.  See `help thread'.\n");
+No selected thread.  See \"help thread\".\n");
     }
 }
 
@@ -1721,7 +1733,7 @@ make_thread_apply_all_options_def_group (bool *ascending,
 					 qcs_flags *flags)
 {
   return {{
-    { {ascending_option_def.def ()}, ascending},
+    { gdb::make_span (&ascending_option_def.def (), 1), ascending},
     { {thr_qcs_flags_option_defs}, flags },
   }};
 }

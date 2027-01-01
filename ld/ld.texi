@@ -33,6 +33,7 @@
 @set PDP11
 @set POWERPC
 @set POWERPC64
+@set RISCV
 @set Renesas
 @set S/390
 @set SPU
@@ -1642,7 +1643,7 @@ building position-dependent executable and relocatable output.
 @option{nopack-relative-relocs} is the default, which disables compact
 relative relocation.  When linked against the GNU C Library, a
 GLIBC_ABI_DT_RELR symbol version dependency on the shared C Library is
-added to the output.  Supported for i386 and x86-64.
+added to the output.  Supported for i386, x86-64 and RISC-V.
 
 @item relro
 @itemx norelro
@@ -1751,6 +1752,50 @@ x86-64 ISA levels in input files.
 @option{isa-level-report=used} will make the linker report used
 x86-64 ISA levels in input files.
 Supported for Linux/i386 and Linux/x86_64.
+
+@item zicfilp=implicit
+@itemx zicfilp=unlabeled
+@itemx zicfilp=never
+Specify how to mark the output with
+GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED in .note.gnu.property
+section, which indicates compatibility with the unlabeled landing pad
+scheme of the Zicfilp extension.  @option{zicfilp=implicit}, which is
+the default, marks the output only if all input relocatable files have
+the property.  @option{zicfilp=unlabeled} always marks the output.
+@option{zicfilp=never} never marks the output.  PLT entries with
+landing pads are generated if the output is marked.
+Supported for RISC-V.
+
+@item zicfilp-unlabeled-report=none
+@itemx zicfilp-unlabeled-report=warning
+@itemx zicfilp-unlabeled-report=error
+Specify how to report input relocatable files without
+GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED.
+@option{zicfilp-unlabeled-report=none}, which is the default, reports
+nothing.  @option{zicfilp-unlabeled-report=warning} reports a warning
+and @option{zicfilp-unlabeled-report=error} reports an error for each
+such file.  Supported for RISC-V.
+
+@item zicfiss=implicit
+@itemx zicfiss=always
+@itemx zicfiss=never
+Specify how to mark the output with GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS
+in .note.gnu.property section, which indicates compatibility with the
+shadow stack of the Zicfiss extension.  @option{zicfiss=implicit},
+which is the default, marks the output only if all input relocatable
+files have the property.  @option{zicfiss=always} always marks the
+output.  @option{zicfiss=never} never marks the output.
+Supported for RISC-V.
+
+@item zicfiss-report=none
+@itemx zicfiss-report=warning
+@itemx zicfiss-report=error
+Specify how to report input relocatable files without
+GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS.  @option{zicfiss-report=none},
+which is the default, reports nothing.
+@option{zicfiss-report=warning} reports a warning and
+@option{zicfiss-report=error} reports an error for each such file.
+Supported for RISC-V.
 
 @end table
 
@@ -4123,6 +4168,51 @@ an error.
 @itemx --no-compact-branches
 These options control the generation of compact instructions by the linker
 in the PLT entries for MIPS R6.
+
+@end table
+
+@c man end
+@end ifset
+
+@ifset RISCV
+@subsection Options specific to RISC-V targets
+
+@c man begin OPTIONS
+
+@table @gcctabopt
+
+@kindex --relax-tbljal
+@item --relax-tbljal
+@itemx --relax-tbljal=@var{scheme}
+Enable RISC-V table-jump relaxation using @var{scheme}.  The only supported
+scheme is currently @samp{zcmt}; omitting the argument is equivalent to
+@samp{--relax-tbljal=zcmt}.  An explicit scheme must follow @samp{=} with
+no intervening space.  Empty or unsupported scheme names are errors.
+
+Zcmt table-jump relaxation is performed only when the input architecture
+attributes permit the Zcmt extension.  The extension requires Zca and
+Zicsr, and is not compatible with Zcd.  This relaxation is disabled by
+default and is initially supported only for non-position-independent
+executable links.  It is conservatively disabled for PIC, PIE and shared
+links.
+
+The last @samp{--relax-tbljal} or @samp{--no-relax-tbljal} option determines
+whether table-jump relaxation is requested.  Disabling relaxation with
+@samp{--no-relax} also disables table-jump relaxation, regardless of where
+the table-jump option appears.
+
+When a non-empty @code{.riscv.jvt} section is emitted, the linker defines
+a local @code{__jvt_base$} symbol at the table base.  Programs using this
+relaxation must initialize the @code{jvt} CSR to @code{__jvt_base$}
+before executing @code{cm.jt} or @code{cm.jalt}.  The symbol is not
+defined when no profitable table is emitted; generic startup code that
+unconditionally references @code{__jvt_base$} is therefore unsupported
+unless it arranges an optional reference or is linked only when a JVT is
+emitted.
+
+@kindex --no-relax-tbljal
+@item --no-relax-tbljal
+Disable RISC-V table-jump relaxation.  This is the default.
 
 @end table
 
@@ -9463,7 +9553,7 @@ without the additional information supplied by dllimport/dllexport decorations.
 The standard auto-import feature described above is unable to resolve these
 references.
 
-The @samp{--enable-runtime-pseudo-relocs} switch allows these references to
+The @samp{--enable-runtime-pseudo-reloc} switch allows these references to
 be resolved without error, while leaving the task of adjusting the references
 themselves (with their non-zero addends) to specialized code provided by the
 runtime environment.  Recent versions of the cygwin and mingw environments and
@@ -9471,8 +9561,7 @@ compilers provide this runtime support; older versions do not.  However, the
 support is only necessary on the developer's platform; the compiled result will
 run without error on an older system.
 
-@samp{--enable-runtime-pseudo-relocs} is not the default; it must be explicitly
-enabled as needed.
+@samp{--enable-runtime-pseudo-reloc} is the default for recent linker versions.
 
 @cindex direct linking to a dll
 @item direct linking to a dll
@@ -9574,7 +9663,7 @@ lib/
 
 Linking directly to a dll without using an import lib will work
 even when auto-import features are exercised, and even when
-@samp{--enable-runtime-pseudo-relocs} is used.
+@samp{--enable-runtime-pseudo-reloc} is used.
 
 Given the improvements in speed and memory usage, one might justifiably
 wonder why import libraries are used at all.  There are three reasons:

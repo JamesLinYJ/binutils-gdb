@@ -373,22 +373,6 @@ print_scalar_formatted (const gdb_byte *valaddr, struct type *type,
   /* String printing should go through val_print_scalar_formatted.  */
   gdb_assert (options.format != 's');
 
-  /* If the value is a pointer, and pointers and addresses are not the
-     same, then at this point, the value's length (in target bytes) is
-     gdbarch_addr_bit/TARGET_CHAR_BIT, not type->length ().  */
-  if (type->code () == TYPE_CODE_PTR)
-    len = gdbarch_addr_bit (gdbarch) / TARGET_CHAR_BIT;
-
-  /* If we are printing it as unsigned, truncate it in case it is actually
-     a negative signed value (e.g. "print/u (short)-1" should print 65535
-     (if shorts are 16 bits) instead of 4294967295).  */
-  if (options.format != 'c'
-      && (options.format != 'd' || type->is_unsigned ()))
-    {
-      if (len < type->length () && byte_order == BFD_ENDIAN_BIG)
-	valaddr += type->length () - len;
-    }
-
   /* Allow LEN == 0, and in this case, don't assume that VALADDR is
      valid.  */
   const gdb_byte zero = 0;
@@ -1634,9 +1618,9 @@ info_address_command (const char *exp, int from_tty)
 			  current_language->la_language, DMGL_ANSI);
 	  gdb_printf ("\" is a field of the local class variable ");
 	  if (current_language->la_language == language_objc)
-	    gdb_printf ("`self'\n");	/* ObjC equivalent of "this" */
+	    gdb_printf ("\"self\"\n");	/* ObjC equivalent of "this" */
 	  else
-	    gdb_printf ("`this'\n");
+	    gdb_printf ("\"this\"\n");
 	  return;
 	}
 
@@ -1807,7 +1791,7 @@ info_address_command (const char *exp, int from_tty)
 	      {
 		load_addr = CORE_ADDR (msym.minsym->unrelocated_address ());
 		gdb_printf (_("a thread-local variable at offset %s "
-			      "in the thread-local storage for `%s'"),
+			      "in the thread-local storage for \"%s\""),
 			    paddress (gdbarch, load_addr),
 			    objfile_name (section->objfile));
 	      }
@@ -2544,7 +2528,7 @@ printf_wide_c_string (struct ui_file *stream, const char *format,
   size_t len;
   struct gdbarch *gdbarch = value->type ()->arch ();
   struct type *wctype = lookup_typename (current_language,
-					 "wchar_t", NULL, 0);
+					 "wchar_t", nullptr, false);
   int wcwidth = wctype->length ();
   std::optional<gdb::byte_vector> tem_str;
 
@@ -2836,7 +2820,7 @@ ui_printf (const char *arg, struct ui_file *stream)
 	    {
 	      struct gdbarch *gdbarch = val_args[i]->type ()->arch ();
 	      struct type *wctype = lookup_typename (current_language,
-						     "wchar_t", NULL, 0);
+						     "wchar_t", nullptr, false);
 	      struct type *valtype;
 	      const gdb_byte *bytes;
 

@@ -1,11 +1,11 @@
 All available -march extensions for RISC-V:
-	e                                       1.9
-	i                                       2.1, 2.0
+	e                                       2.0
+	i                                       2.1
 	m                                       2.0
-	a                                       2.1, 2.0
-	f                                       2.2, 2.0
-	d                                       2.2, 2.0
-	q                                       2.2, 2.0
+	a                                       2.1
+	f                                       2.2
+	d                                       2.2
+	q                                       2.2
 	c                                       2.0
 	b                                       1.0
 	v                                       1.0
@@ -13,6 +13,7 @@ All available -march extensions for RISC-V:
 	zic64b                                  1.0
 	ziccamoa                                1.0
 	ziccamoc                                1.0
+	ziccid                                  1.0
 	ziccif                                  1.0
 	zicclsm                                 1.0
 	ziccrse                                 1.0
@@ -30,6 +31,7 @@ All available -march extensions for RISC-V:
 	zicfiss                                 1.0
 	zicfilp                                 1.0
 	zilsd                                   1.0
+	zibi                                    1.0
 	zmmul                                   1.0
 	za64rs                                  1.0
 	za128rs                                 1.0
@@ -123,10 +125,12 @@ All available -march extensions for RISC-V:
 	zcmp                                    1.0
 	zcmt                                    1.0
 	zclsd                                   1.0
+	sdext                                   1.0
 	sdtrig                                  1.0
 	sha                                     1.0
 	shcounterenw                            1.0
 	shgatpa                                 1.0
+	shlcofideleg                            1.0
 	shtvala                                 1.0
 	shvsatpa                                1.0
 	shvstvala                               1.0
@@ -142,6 +146,7 @@ All available -march extensions for RISC-V:
 	smrnmi                                  1.0
 	smstateen                               1.0
 	smdbltrp                                1.0
+	ss                                      1.11
 	ssaia                                   1.0
 	ssccfg                                  1.0
 	ssccptr                                 1.0
@@ -163,6 +168,7 @@ All available -march extensions for RISC-V:
 	svnapot                                 1.0
 	svpbmt                                  1.0
 	svrsw60t59b                             1.0
+	svukte                                  1.0
 	svvptc                                  1.0
 	ssqosid                                 1.0
 	sspmp                                   1.0
@@ -174,10 +180,10 @@ All available -march extensions for RISC-V:
 	supm                                    1.0
 	xandesbfhcvt                            5.0
 	xandesvbfhcvt                           5.0
-	xandesvsintload                         5.0
-	xandesvpackfph                          5.0
 	xandesvdot                              5.0
+	xandesvpackfph                          5.0
 	xandesvsinth                            5.0
+	xandesvsintload                         5.0
 	xcvalu                                  1.0
 	xcvbi                                   1.0
 	xcvbitmanip                             1.0
@@ -185,6 +191,17 @@ All available -march extensions for RISC-V:
 	xcvmac                                  1.0
 	xcvmem                                  1.0
 	xcvsimd                                 1.0
+	xmipscbop                               1.0
+	xmipscmov                               1.0
+	xmipsexectl                             1.0
+	xmipslsp                                1.0
+	xsfcease                                1.0
+	xsfvcp                                  1.0
+	xsfvfnrclipxfqf                         1.0
+	xsfvqmaccdod                            1.0
+	xsfvqmaccqoq                            1.0
+	xsmtvdot                                1.0
+	xsmtvdotii                              1.0
 	xtheadba                                1.0
 	xtheadbb                                1.0
 	xtheadbs                                1.0
@@ -197,20 +214,10 @@ All available -march extensions for RISC-V:
 	xtheadmemidx                            1.0
 	xtheadmempair                           1.0
 	xtheadsync                              1.0
-	xtheadvector                            1.0
 	xtheadvdot                              1.0
+	xtheadvector                            1.0
 	xtheadzvamo                             1.0
+	xventanacondops                         1.0
+	xwchc                                   2.2
 	xxtvarith                               1.0
 	xxtvcoder                               1.0
-	xventanacondops                         1.0
-	xsfvcp                                  1.0
-	xsfcease                                1.0
-	xsfvqmaccqoq                            1.0
-	xsfvqmaccdod                            1.0
-	xsfvfnrclipxfqf                         1.0
-	xmipscbop                               1.0
-	xmipscmov                               1.0
-	xmipsexectl                             1.0
-	xmipslsp                                1.0
-	xsmtvdot                                1.0
-	xsmtvdotii                              1.0

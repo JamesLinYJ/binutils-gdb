@@ -235,12 +235,10 @@ struct loclists_rnglists_header
   short version;
 
   /* A 1-byte unsigned integer containing the size in bytes of an address on
-     the target system.  */
-  unsigned char addr_size;
+     the target system.
 
-  /* A 1-byte unsigned integer containing the size in bytes of a segment selector
-     on the target system.  */
-  unsigned char segment_collector_size;
+     Contains one of the values accepted by dwarf2_addr_size_is_supported.  */
+  unsigned char addr_size;
 
   /* A 4-byte count of the number of offsets that follow the header.  */
   unsigned int offset_entry_count;
@@ -523,15 +521,11 @@ static void var_decode_location (struct attribute *attr,
 static unsigned int peek_abbrev_code (bfd *, const gdb_byte *);
 
 static unrelocated_addr read_addr_index (struct dwarf2_cu *cu,
-					 unsigned int addr_index);
+					 ULONGEST addr_index);
 
 static const char *read_indirect_string (dwarf2_per_objfile *per_objfile, bfd *,
 					 const gdb_byte *, const unit_head *,
 					 unsigned int *);
-
-static unrelocated_addr read_addr_index_from_leb128 (struct dwarf2_cu *,
-						     const gdb_byte *,
-						     unsigned int *);
 
 static const char *read_stub_str_index (struct dwarf2_cu *cu,
 					ULONGEST str_index);
@@ -574,11 +568,6 @@ static struct type *read_subrange_index_type (struct die_info *die,
 					      struct dwarf2_cu *cu);
 
 static struct type *die_type (struct die_info *, struct dwarf2_cu *);
-
-static bool need_gnat_info (struct dwarf2_cu *);
-
-static struct type *die_descriptive_type (struct die_info *,
-					  struct dwarf2_cu *);
 
 static void set_descriptive_type (struct type *, struct die_info *,
 				  struct dwarf2_cu *);
@@ -631,17 +620,6 @@ static void get_scope_pc_bounds (struct die_info *,
 static void dwarf2_record_block_ranges (struct die_info *, struct block *,
 					struct dwarf2_cu *);
 
-static void dwarf2_attach_fields_to_type (struct field_info *,
-					  struct type *, struct dwarf2_cu *);
-
-static void dwarf2_add_member_fn (struct field_info *,
-				  struct die_info *, struct type *,
-				  struct dwarf2_cu *);
-
-static void dwarf2_attach_fn_fields_to_type (struct field_info *,
-					     struct type *,
-					     struct dwarf2_cu *);
-
 static void process_structure_scope (struct die_info *, struct dwarf2_cu *);
 
 static void read_common_block (struct die_info *, struct dwarf2_cu *);
@@ -650,14 +628,9 @@ static void read_namespace (struct die_info *die, struct dwarf2_cu *);
 
 static void read_module (struct die_info *die, struct dwarf2_cu *cu);
 
-static struct using_direct **using_directives (struct dwarf2_cu *cu);
-
 static void read_import_statement (struct die_info *die, struct dwarf2_cu *);
 
 static bool read_alias (struct die_info *die, struct dwarf2_cu *cu);
-
-static struct type *read_module_type (struct die_info *die,
-				      struct dwarf2_cu *cu);
 
 static const char *namespace_name (struct die_info *die,
 				   int *is_anonymous, struct dwarf2_cu *);
@@ -694,13 +667,6 @@ static struct die_info *follow_die_ref_or_sig (struct die_info *,
 static struct die_info *follow_die_ref (struct die_info *,
 					const struct attribute *,
 					struct dwarf2_cu **);
-
-static void fill_in_sig_entry_from_dwo_entry (dwarf2_per_objfile *per_objfile,
-					      signatured_type *sig_entry,
-					      dwo_unit *dwo_entry);
-
-static void fill_in_sig_entry_from_per_cu_hint
-  (dwarf2_per_objfile &per_objfile, signatured_type &sig_type);
 
 static struct die_info *follow_die_sig (struct die_info *,
 					const struct attribute *,
@@ -859,7 +825,9 @@ dwarf2_per_bfd::dwarf2_per_bfd (bfd *obfd, const dwarf2_debug_sections *names,
 				bool can_copy_)
   : obfd (obfd),
     can_copy (can_copy_),
-    captured_cwd (current_directory),
+    captured_cwd (current_directory != nullptr
+		    ? std::optional<std::string> (current_directory)
+		    : std::nullopt),
     captured_debug_dir (debug_file_directory)
 {
   if (names == NULL)
@@ -2059,7 +2027,7 @@ dwarf2_base_index_functions::has_unexpanded_symtabs (struct objfile *objfile)
    to either a dwarf2_per_bfd or dwz_file object.  */
 
 template <typename T>
-static gdb::array_view<const gdb_byte>
+static gdb::span<const gdb_byte>
 get_gdb_index_contents_from_section (objfile *obj, T *section_owner)
 {
   dwarf2_section_info *section = &section_owner->gdb_index;
@@ -2075,18 +2043,18 @@ get_gdb_index_contents_from_section (objfile *obj, T *section_owner)
   section->read (obj);
 
   /* dwarf2_section_info::size is a bfd_size_type, while
-     gdb::array_view works with size_t.  On 32-bit hosts, with
+     gdb::span works with size_t.  On 32-bit hosts, with
      --enable-64-bit-bfd, bfd_size_type is a 64-bit type, while size_t
      is 32-bit.  So we need an explicit narrowing conversion here.
      This is fine, because it's impossible to allocate or mmap an
      array/buffer larger than what size_t can represent.  */
-  return gdb::make_array_view (section->buffer, section->size);
+  return gdb::make_span (section->buffer, section->size);
 }
 
 /* Lookup the index cache for the contents of the index associated to
    DWARF2_OBJ.  */
 
-static gdb::array_view<const gdb_byte>
+static gdb::span<const gdb_byte>
 get_gdb_index_contents_from_cache (objfile *obj, dwarf2_per_bfd *dwarf2_per_bfd)
 {
   const bfd_build_id *build_id = build_id_bfd_get (obj->obfd.get ());
@@ -2103,7 +2071,7 @@ get_gdb_index_contents_from_cache (objfile *obj, dwarf2_per_bfd *dwarf2_per_bfd)
 
 /* Same as the above, but for DWZ.  */
 
-static gdb::array_view<const gdb_byte>
+static gdb::span<const gdb_byte>
 get_gdb_index_contents_from_cache_dwz (objfile *obj, dwz_file *dwz)
 {
   const bfd_build_id *build_id = build_id_bfd_get (dwz->dwz_bfd.get ());
@@ -2596,7 +2564,7 @@ cutu_reader::read_cutu_die_from_dwo (dwarf2_cu *cu, dwo_unit *dwo_unit,
      work to maintain the illusion of a single
      DW_TAG_{compile,type}_unit DIE is done here.  */
   m_top_level_die
-    = this->read_toplevel_die (gdb::make_array_view (attributes,
+    = this->read_toplevel_die (gdb::make_span (attributes,
 						     next_attr_idx));
 }
 
@@ -4035,7 +4003,7 @@ rust_fully_qualify (struct obstack *obstack, const char *p1, const char *p2)
 static void
 alloc_rust_variant (struct obstack *obstack, struct type *type,
 		    int discriminant_index, int default_index,
-		    gdb::array_view<discriminant_range> ranges)
+		    gdb::span<discriminant_range> ranges)
 {
   /* When DISCRIMINANT_INDEX == -1, we have a univariant enum.  */
   gdb_assert (discriminant_index == -1
@@ -4064,7 +4032,7 @@ alloc_rust_variant (struct obstack *obstack, struct type *type,
 	 We skipped the discriminant above.  */
       if (i != default_index)
 	{
-	  variants[var_idx].discriminants = ranges.slice (range_idx, 1);
+	  variants[var_idx].discriminants = ranges.subspan (range_idx, 1);
 	  ++range_idx;
 	}
 
@@ -4082,11 +4050,11 @@ alloc_rust_variant (struct obstack *obstack, struct type *type,
     = (discriminant_index == -1
        ? false
        : type->field (discriminant_index).type ()->is_unsigned ());
-  part->variants = gdb::array_view<variant> (variants, n_variants);
+  part->variants = gdb::span<variant> (variants, n_variants);
 
-  void *storage = obstack_alloc (obstack, sizeof (gdb::array_view<variant_part>));
-  gdb::array_view<variant_part> *prop_value
-    = new (storage) gdb::array_view<variant_part> (part, 1);
+  void *storage = obstack_alloc (obstack, sizeof (gdb::span<variant_part>));
+  gdb::span<variant_part> *prop_value
+    = new (storage) gdb::span<variant_part> (part, 1);
 
   struct dynamic_prop prop;
   prop.set_variant_parts (prop_value);
@@ -4319,7 +4287,7 @@ quirk_rust_enum (struct type *type, struct objfile *objfile)
 
       /* Indicate that this is a variant type.  */
       alloc_rust_variant (&objfile->objfile_obstack, type, 0, -1,
-			  gdb::array_view<discriminant_range> (ranges,
+			  gdb::span<discriminant_range> (ranges,
 							       n_fields - 1));
     }
 }
@@ -6219,7 +6187,7 @@ create_dwp_hash_table (dwarf2_per_bfd *per_bfd, struct dwp_file *dwp_file,
 
   /* For Version 5, the version is really 2 bytes of data & 2 bytes of padding.
      For now it's safe to just read 4 bytes (particularly as it's difficult to
-     tell if you're dealing with Version 5 before you've read the version).   */
+     tell if you're dealing with Version 5 before you've read the version).  */
   version = read_4_bytes (dbfd, index_ptr);
   index_ptr += 4;
   if (version != 2 && version != 5)
@@ -6735,7 +6703,10 @@ try_open_dwop_file (dwarf2_per_bfd *per_bfd, const char *file_name, int is_dwp,
 
   gdb::unique_xmalloc_ptr<char> absolute_name;
   desc = openp (search_path, flags, file_name, O_RDONLY | O_BINARY,
-		&absolute_name, per_bfd->captured_cwd.c_str ());
+		&absolute_name,
+		(per_bfd->captured_cwd.has_value ()
+		   ? per_bfd->captured_cwd->c_str ()
+		   : nullptr));
   if (desc < 0)
     return NULL;
 
@@ -9490,7 +9461,7 @@ using offset_map_type = gdb::unordered_map<sect_offset, int>;
    process.  IS_UNSIGNED indicates whether the discriminant is signed
    or unsigned.  */
 
-static const gdb::array_view<discriminant_range>
+static const gdb::span<discriminant_range>
 convert_variant_range (struct obstack *obstack, const variant_field &variant,
 		       bool is_unsigned)
 {
@@ -9513,7 +9484,7 @@ convert_variant_range (struct obstack *obstack, const variant_field &variant,
     }
   else
     {
-      gdb::array_view<const gdb_byte> data (variant.discr_list_data->data,
+      gdb::span<const gdb_byte> data (variant.discr_list_data->data,
 					    variant.discr_list_data->size);
       while (!data.empty ())
 	{
@@ -9523,7 +9494,7 @@ convert_variant_range (struct obstack *obstack, const variant_field &variant,
 	      break;
 	    }
 	  bool is_range = data[0] == DW_DSC_range;
-	  data = data.slice (1);
+	  data = data.subspan (1);
 
 	  ULONGEST low, high;
 	  unsigned int bytes_read;
@@ -9538,7 +9509,7 @@ convert_variant_range (struct obstack *obstack, const variant_field &variant,
 	  else
 	    low = (ULONGEST) read_signed_leb128 (nullptr, data.data (),
 						 &bytes_read);
-	  data = data.slice (bytes_read);
+	  data = data.subspan (bytes_read);
 
 	  if (is_range)
 	    {
@@ -9553,7 +9524,7 @@ convert_variant_range (struct obstack *obstack, const variant_field &variant,
 	      else
 		high = (LONGEST) read_signed_leb128 (nullptr, data.data (),
 						     &bytes_read);
-	      data = data.slice (bytes_read);
+	      data = data.subspan (bytes_read);
 	    }
 	  else
 	    high = low;
@@ -9565,10 +9536,10 @@ convert_variant_range (struct obstack *obstack, const variant_field &variant,
   discriminant_range *result = XOBNEWVEC (obstack, discriminant_range,
 					  ranges.size ());
   std::copy (ranges.begin (), ranges.end (), result);
-  return gdb::array_view<discriminant_range> (result, ranges.size ());
+  return gdb::span<discriminant_range> (result, ranges.size ());
 }
 
-static const gdb::array_view<variant_part> create_variant_parts
+static const gdb::span<variant_part> create_variant_parts
   (struct obstack *obstack,
    const offset_map_type &offset_map,
    struct field_info *fi,
@@ -9628,7 +9599,7 @@ create_one_variant_part (variant_part &result,
     create_one_variant (output[i], obstack, offset_map, fi,
 			builder.variants[i], result.is_unsigned);
 
-  result.variants = gdb::array_view<variant> (output, n);
+  result.variants = gdb::span<variant> (output, n);
 }
 
 /* Create a vector of variant parts that can be attached to a type.
@@ -9637,7 +9608,7 @@ create_one_variant_part (variant_part &result,
    describes the fields of the type we're processing.  VARIANT_PARTS
    is the vector to convert.  */
 
-static const gdb::array_view<variant_part>
+static const gdb::span<variant_part>
 create_variant_parts (struct obstack *obstack,
 		      const offset_map_type &offset_map,
 		      struct field_info *fi,
@@ -9652,7 +9623,7 @@ create_variant_parts (struct obstack *obstack,
     create_one_variant_part (result[i], obstack, offset_map, fi,
 			     variant_parts[i]);
 
-  return gdb::array_view<variant_part> (result, n);
+  return gdb::span<variant_part> (result, n);
 }
 
 /* Compute the variant part vector for FIP, attaching it to TYPE when
@@ -9670,12 +9641,12 @@ add_variant_property (struct field_info *fip, struct type *type,
     offset_map[fip->fields[i].offset] = i;
 
   struct objfile *objfile = cu->per_objfile->objfile;
-  gdb::array_view<const variant_part> parts
+  gdb::span<const variant_part> parts
     = create_variant_parts (&objfile->objfile_obstack, offset_map, fip,
 			    fip->variant_parts);
 
   struct dynamic_prop prop;
-  prop.set_variant_parts ((gdb::array_view<variant_part> *)
+  prop.set_variant_parts ((gdb::span<variant_part> *)
 			  obstack_copy (&objfile->objfile_obstack, &parts,
 					sizeof (parts)));
 
@@ -11663,7 +11634,7 @@ mark_common_block_symbol_computed (struct symbol *sym,
   *ptr++ = DW_OP_plus;
   gdb_assert (ptr - start == size);
 
-  baton->set_expr (gdb::make_array_view (start, size));
+  baton->set_expr (gdb::make_span (start, size));
 
   SYMBOL_LOCATION_BATON (sym) = baton;
   sym->set_loc_class_index (dwarf2_locexpr_index);
@@ -12622,7 +12593,7 @@ get_mpz_for_rational (dwarf2_cu *cu, gdb_mpz *value, attribute *attr)
 						   &len);
 	  if (ptr - blk->data + len <= blk->size)
 	    {
-	      value->read (gdb::make_array_view (ptr, len),
+	      value->read (gdb::make_span (ptr, len),
 			   bfd_big_endian (cu->per_objfile->objfile->obfd.get ())
 			   ? BFD_ENDIAN_BIG : BFD_ENDIAN_LITTLE,
 			   true);
@@ -13778,7 +13749,7 @@ cutu_reader::read_full_die (int num_extra_attrs, bool allow_reprocess)
    child, next, and parent fields.  */
 
 die_info *
-cutu_reader::read_toplevel_die (gdb::array_view<attribute *> extra_attrs)
+cutu_reader::read_toplevel_die (gdb::span<attribute *> extra_attrs)
 {
   m_cu->per_objfile->per_bfd->nr_toplevel_dies_read++;
   const gdb_byte *begin_info_ptr = m_info_ptr;
@@ -14091,7 +14062,14 @@ read_loclists_rnglists_header (struct loclists_rnglists_header *header,
   header->addr_size = read_1_byte (abfd, info_ptr);
   info_ptr += 1;
 
-  header->segment_collector_size = read_1_byte (abfd, info_ptr);
+  if (!dwarf2_addr_size_is_supported (header->addr_size))
+    error (_(DWARF_ERROR_PREFIX
+	     "unsupported address size in %s header "
+	     "(is %u, should be 2, 4 or 8) [in module %s]"),
+	   section->get_name (), header->addr_size,
+	   section->get_file_name ());
+
+  /* Skip segment_selector_size.  */
   info_ptr += 1;
 
   header->offset_entry_count = read_4_bytes (abfd, info_ptr);
@@ -14651,35 +14629,44 @@ dwarf2_per_objfile::read_line_string (const gdb_byte *buf,
    ADDR_SIZE is the size of addresses from the CU header.  */
 
 static unrelocated_addr
-read_addr_index_1 (dwarf2_per_objfile *per_objfile, unsigned int addr_index,
+read_addr_index_1 (dwarf2_per_objfile *per_objfile, ULONGEST addr_index,
 		   std::optional<ULONGEST> addr_base, int addr_size)
 {
   struct objfile *objfile = per_objfile->objfile;
-  bfd *abfd = objfile->obfd.get ();
-  const gdb_byte *info_ptr;
+  dwarf2_per_bfd *per_bfd = per_objfile->per_bfd;
   ULONGEST addr_base_or_zero = addr_base.has_value () ? *addr_base : 0;
 
-  per_objfile->per_bfd->addr.read (objfile);
-  if (per_objfile->per_bfd->addr.buffer == NULL)
+  per_bfd->addr.read (objfile);
+  if (per_bfd->addr.buffer == NULL)
     error (_("DW_FORM_addr_index used without .debug_addr section [in module %s]"),
 	   objfile_name (objfile));
-  if (addr_base_or_zero + addr_index * addr_size
-      >= per_objfile->per_bfd->addr.size)
-    error (_("DW_FORM_addr_index pointing outside of "
-	     ".debug_addr section [in module %s]"),
+
+  /* Check that the DW_AT_addr_base value makes sense.  */
+  if (addr_base_or_zero > per_bfd->addr.size)
+    error (_("DW_AT_addr_base points outside of .debug_addr section "
+	     "[in module %s]"),
 	   objfile_name (objfile));
-  info_ptr = (per_objfile->per_bfd->addr.buffer + addr_base_or_zero
-	      + addr_index * addr_size);
-  if (addr_size == 4)
-    return (unrelocated_addr) bfd_get_32 (abfd, info_ptr);
-  else
-    return (unrelocated_addr) bfd_get_64 (abfd, info_ptr);
+
+  ULONGEST bytes_avail = per_bfd->addr.size - addr_base_or_zero;
+  ULONGEST entry_offset = addr_index * addr_size;
+
+  /* Check that the whole entry fits inside the section.  */
+  if (entry_offset + addr_size > bytes_avail)
+    error (_("DW_FORM_addr_index points outside of .debug_addr section "
+	     "[in module %s]"),
+	   objfile_name (objfile));
+
+  const gdb_byte *addr_ptr
+    = per_bfd->addr.buffer + addr_base_or_zero + entry_offset;
+
+  return (unrelocated_addr) extract_unsigned_integer (addr_ptr, addr_size,
+						      per_bfd->byte_order ());
 }
 
 /* Given index ADDR_INDEX in .debug_addr, fetch the value.  */
 
 static unrelocated_addr
-read_addr_index (struct dwarf2_cu *cu, unsigned int addr_index)
+read_addr_index (struct dwarf2_cu *cu, ULONGEST addr_index)
 {
   return read_addr_index_1 (cu->per_objfile, addr_index,
 			    cu->addr_base, cu->header.addr_size);
@@ -14692,7 +14679,7 @@ read_addr_index_from_leb128 (struct dwarf2_cu *cu, const gdb_byte *info_ptr,
 			     unsigned int *bytes_read)
 {
   bfd *abfd = cu->per_objfile->objfile->obfd.get ();
-  unsigned int addr_index = read_unsigned_leb128 (abfd, info_ptr, bytes_read);
+  ULONGEST addr_index = read_unsigned_leb128 (abfd, info_ptr, bytes_read);
 
   return read_addr_index (cu, addr_index);
 }
@@ -14701,7 +14688,7 @@ read_addr_index_from_leb128 (struct dwarf2_cu *cu, const gdb_byte *info_ptr,
 
 unrelocated_addr
 dwarf2_read_addr_index (dwarf2_per_cu *per_cu, dwarf2_per_objfile *per_objfile,
-			unsigned int addr_index)
+			ULONGEST addr_index)
 {
   struct dwarf2_cu *cu = per_objfile->get_cu (per_cu);
   std::optional<ULONGEST> addr_base;
@@ -15868,7 +15855,7 @@ dwarf2_const_value_attr (const struct attribute *attr, struct type *type,
 
 	std::size_t size = 2 + cu_header->addr_size;
 	data = (gdb_byte *) obstack_alloc (obstack, size);
-	(*baton)->set_expr (gdb::make_array_view (data, size));
+	(*baton)->set_expr (gdb::make_span (data, size));
 
 	data[0] = DW_OP_addr;
 	store_unsigned_integer (&data[1], cu_header->addr_size,
@@ -16265,7 +16252,7 @@ guess_full_die_structure_name (struct die_info *die, struct dwarf2_cu *cu)
 	  if (linkage_name != NULL)
 	    {
 	      gdb::unique_xmalloc_ptr<char> actual_name
-		(cu->language_defn->class_name_from_physname (linkage_name));
+		= cu->language_defn->class_name_from_physname (linkage_name);
 	      const char *name = NULL;
 
 	      if (actual_name != NULL)
@@ -16932,7 +16919,7 @@ dwarf2_fetch_die_loc_sect_off (sect_offset sect_off, dwarf2_per_cu *per_cu,
   if (!attr)
     {
       /* DWARF: "If there is no such attribute, then there is no effect.".  */
-      retval.set_expr (gdb::array_view<const gdb_byte> ());
+      retval.set_expr (gdb::span<const gdb_byte> ());
     }
   else if (attr->form_is_section_offset ())
     {

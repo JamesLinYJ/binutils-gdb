@@ -330,7 +330,7 @@ elf_swap_shdr_in (bfd *abfd,
   /* PR 23657.  Check for invalid section size, in sections with contents.
      Note - we do not set an error value here because the contents
      of this particular section might not be needed by the consumer.  */
-  if (dst->sh_type != SHT_NOBITS)
+  if (dst->sh_type != SHT_NOBITS && dst->sh_type != SHT_NULL)
     {
       ufile_ptr filesize = bfd_get_file_size (abfd);
 
@@ -943,7 +943,7 @@ elf_write_relocs (bfd *abfd, asection *sec, void *data)
   bfd_byte *dst_rela;
   unsigned int idx;
   asymbol *last_sym;
-  int last_sym_idx;
+  size_t last_sym_idx;
   size_t amt;
 
   /* If we have already failed, don't do anything.  */
@@ -1012,7 +1012,7 @@ elf_write_relocs (bfd *abfd, asection *sec, void *data)
       Elf_Internal_Rela src_rela;
       arelent *ptr;
       asymbol *sym;
-      int n;
+      size_t n;
 
       ptr = sec->orelocation[idx];
       sym = *ptr->sym_ptr_ptr;
@@ -1030,8 +1030,17 @@ elf_write_relocs (bfd *abfd, asection *sec, void *data)
 	{
 	  last_sym = sym;
 	  n = _bfd_elf_symbol_from_bfd_symbol (abfd, &sym);
-	  if (n < 0)
+	  if (n == (size_t) -1)
 	    {
+	      *failedp = true;
+	      return;
+	    }
+	  else if (ELF_R_SYM (ELF_R_INFO (n, 0)) != n)
+	    {
+	      _bfd_error_handler (_("%pB(%pA+%#" PRIx64 "): "
+				    "relocation symbol index %zu is too large"),
+				  abfd, sec, (uint64_t) ptr->address, n);
+	      bfd_set_error (bfd_error_bad_value);
 	      *failedp = true;
 	      return;
 	    }
@@ -1057,8 +1066,8 @@ elf_write_relocs (bfd *abfd, asection *sec, void *data)
 	  && ptr->howto->bitsize > 32
 	  && ptr->addend - INT32_MIN > UINT32_MAX)
 	{
-	  _bfd_error_handler (_("%pB: %pA+%" PRIx64 ": "
-				"relocation addend %" PRIx64 " too large"),
+	  _bfd_error_handler (_("%pB(%pA+%#" PRIx64 "): "
+				"relocation addend %" PRIx64 " is too large"),
 			      abfd, sec, (uint64_t) ptr->address,
 			      (uint64_t) ptr->addend);
 	  *failedp = true;
@@ -1080,6 +1089,17 @@ elf_write_relocs (bfd *abfd, asection *sec, void *data)
     }
 }
 
+#if ARCH_SIZE == 32 && defined (BFD64)
+static bool
+elf_32bit_vma_overflow_p (bfd *abfd, bfd_vma vma)
+{
+  if (bfd_get_sign_extend_vma (abfd) > 0)
+    return ((bfd_signed_vma) vma < -0x80000000LL
+	    || (bfd_signed_vma) vma > 0xffffffffLL);
+  return vma > 0xffffffffULL;
+}
+#endif
+
 /* Write out the program headers.  */
 
 int
@@ -1090,6 +1110,18 @@ elf_write_out_phdrs (bfd *abfd,
   while (count--)
     {
       Elf_External_Phdr extphdr;
+
+#if ARCH_SIZE == 32 && defined (BFD64)
+      if (elf_32bit_vma_overflow_p (abfd, phdr->p_vaddr)
+	  || elf_32bit_vma_overflow_p (abfd, phdr->p_paddr)
+	  || (bfd_vma) phdr->p_offset > 0xffffffffULL
+	  || phdr->p_filesz > 0xffffffffULL
+	  || phdr->p_memsz > 0xffffffffULL)
+	{
+	  bfd_set_error (bfd_error_file_truncated);
+	  return -1;
+	}
+#endif
 
       elf_swap_phdr_out (abfd, phdr, &extphdr);
       if (bfd_write (&extphdr, sizeof (Elf_External_Phdr), abfd)
@@ -1114,6 +1146,16 @@ elf_write_shdrs_and_ehdr (bfd *abfd)
 
   i_ehdrp = elf_elfheader (abfd);
   i_shdrp = elf_elfsections (abfd);
+
+#if ARCH_SIZE == 32 && defined (BFD64)
+  if (elf_32bit_vma_overflow_p (abfd, i_ehdrp->e_entry)
+      || (bfd_vma) i_ehdrp->e_phoff > 0xffffffffULL
+      || (bfd_vma) i_ehdrp->e_shoff > 0xffffffffULL)
+    {
+      bfd_set_error (bfd_error_file_truncated);
+      return false;
+    }
+#endif
 
   /* swap the header before spitting it out...  */
 
@@ -1150,6 +1192,16 @@ elf_write_shdrs_and_ehdr (bfd *abfd)
 
   for (count = 0; count < i_ehdrp->e_shnum; i_shdrp++, count++)
     {
+#if ARCH_SIZE == 32 && defined (BFD64)
+      if (elf_32bit_vma_overflow_p (abfd, (*i_shdrp)->sh_addr)
+	  || (bfd_vma) (*i_shdrp)->sh_offset > 0xffffffffULL
+	  || (*i_shdrp)->sh_size > 0xffffffffULL)
+	{
+	  bfd_set_error (bfd_error_file_truncated);
+	  return false;
+	}
+#endif
+
 #if DEBUG & 2
       elf_debug_section (count, *i_shdrp);
 #endif
@@ -2022,6 +2074,7 @@ NAME(_bfd_elf,bfd_from_remote_memory)
     }
   nbfd->xvec = templ->xvec;
   bim->size = high_offset;
+  bim->capacity = high_offset;
   bim->buffer = contents;
   nbfd->iostream = bim;
   nbfd->flags = BFD_IN_MEMORY;

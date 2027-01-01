@@ -220,9 +220,9 @@ AC_CHECK_HEADERS(fcntl.h sys/file.h sys/resource.h sys/stat.h sys/types.h \
 		 unistd.h)
 
 AC_CHECK_FUNCS(fcntl fdopen fileno fls getgid getpagesize getrlimit getuid \
-	       sysconf)
+	       strtoll sysconf)
 
-AC_CHECK_DECLS([basename, ffs, stpcpy, asprintf, vasprintf, strnlen, strtoull])
+AC_CHECK_DECLS([basename, ffs, stpcpy, asprintf, vasprintf, strnlen, strtoll, strtoull])
 AC_CHECK_DECLS([___lc_codepage_func], [], [], [[#include <locale.h>]])
 
 BFD_BINARY_FOPEN
@@ -299,6 +299,29 @@ if test "$enable_shared" = "yes"; then
 fi
 AC_SUBST(SHARED_LDFLAGS)
 AC_SUBST(SHARED_LIBADD)
+
+AC_CACHE_CHECK([for C99-compliant printf], [ac_cv_func_printf_c99],
+  [AC_RUN_IFELSE(
+    [AC_LANG_PROGRAM([[
+      #include <stdio.h>
+      #include <stddef.h>
+    ]], [[
+      const char *volatile fmt = "%zu%tu";
+      char *volatile p = buf + 2;
+      volatile size_t z = 4;
+      int n = sprintf (buf, fmt, z, p - buf);
+      int n = sprintf (buf, "%zu%tu", z, p - buf);
+      return n != 2 || buf[0] != '4' || buf[1] != '2' || buf[2] != 0;
+    ]])],
+    [ac_cv_func_printf_c99=yes],
+    [ac_cv_func_printf_c99=no],
+    [ac_cv_func_printf_c99=no] # conservative fallback when cross-compiling
+  )])
+
+if test "x$ac_cv_func_printf_c99" = "xyes"; then
+  AC_DEFINE(HAVE_C99_PRINTF, 1,
+    [Define if printf supports C99 format specifiers.])
+fi
 
 # target stuff:
 
@@ -651,7 +674,6 @@ do
     visium_elf32_vec)		 tb="$tb elf32-visium.lo elf32.lo $elf" ;;
     wasm_vec)                    tb="$tb wasm-module.lo" ;;
     wasm32_elf32_vec)            tb="$tb elf32-wasm32.lo elf32.lo $elf" ;;
-    x86_64_coff_vec)		 tb="$tb coff-x86_64.lo $coff"; target_size=64 ;;
     x86_64_elf32_vec)		 tb="$tb elf64-x86-64.lo $elfxx_x86 elf64.lo elf32.lo $elf"; target_size=64 ;;
     x86_64_elf64_vec)		 tb="$tb elf64-x86-64.lo $elfxx_x86 elf64.lo elf-sframe.lo $elf"; target_size=64 ;;
     x86_64_elf64_fbsd_vec)	 tb="$tb elf64-x86-64.lo $elfxx_x86 elf64.lo elf-sframe.lo $elf"; target_size=64 ;;

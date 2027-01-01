@@ -183,6 +183,8 @@ val_print_packed_array_elements (struct type *type, const gdb_byte *valaddr,
 					   bitsize, elttype);
       while (1)
 	{
+	  QUIT;
+
 	  /* Make sure to free any values in the inner loop.  */
 	  scoped_value_mark free_values;
 
@@ -490,27 +492,19 @@ print_field_values (struct value *value, struct value *outer_value,
 	{
 	  /* Bitfields require special handling, especially due to byte
 	     order problems.  */
-	  if (type->field (i).is_ignored ())
-	    {
-	      fputs_styled (_("<optimized out or zero length>"),
-			    metadata_style.style (), stream);
-	    }
-	  else
-	    {
-	      struct value *v;
-	      int bit_pos = type->field (i).loc_bitpos ();
-	      int bit_size = type->field (i).bitsize ();
-	      value_print_options opts;
+	  struct value *v;
+	  int bit_pos = type->field (i).loc_bitpos ();
+	  int bit_size = type->field (i).bitsize ();
+	  value_print_options opts;
 
-	      v = ada_value_primitive_packed_val
-		    (value, nullptr,
-		     bit_pos / HOST_CHAR_BIT,
-		     bit_pos % HOST_CHAR_BIT,
-		     bit_size, type->field (i).type ());
-	      opts = options;
-	      opts.deref_ref = false;
-	      common_val_print (v, stream, recurse + 1, opts, language);
-	    }
+	  v = ada_value_primitive_packed_val
+	    (value, nullptr,
+	     bit_pos / HOST_CHAR_BIT,
+	     bit_pos % HOST_CHAR_BIT,
+	     bit_size, type->field (i).type ());
+	  opts = options;
+	  opts.deref_ref = false;
+	  common_val_print (v, stream, recurse + 1, opts, language);
 	}
       else
 	{
@@ -858,8 +852,8 @@ ada_value_print_inner (struct value *val, struct ui_file *stream, int recurse,
 
   const gdb_byte *valaddr = val->contents_for_printing ().data ();
   CORE_ADDR address = val->address ();
-  gdb::array_view<const gdb_byte> view
-    = gdb::make_array_view (valaddr, type->length ());
+  gdb::span<const gdb_byte> view
+    = gdb::make_span (valaddr, type->length ());
   type = ada_check_typedef (resolve_dynamic_type (type, view, address));
   if (type != saved_type)
     {

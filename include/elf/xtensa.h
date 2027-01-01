@@ -96,14 +96,15 @@ START_RELOC_NUMBERS (elf_xtensa_reloc_type)
      /* Positive same-section difference encoded as uleb128; rewritten
 	in place after relaxation without changing the section size.  */
      RELOC_NUMBER (R_XTENSA_PDIFF_ULEB128, 63)
-     /* FDPIC relocations.  R_XTENSA_FUNCDESC,
-	R_XTENSA_FUNCDESC_VALUE and R_XTENSA_TLSDESC match the uClibc-ng
-	definitions.  The GOT family occupies the numbers that uClibc-ng
-	leaves unassigned between them; its members are only ever
-	produced and consumed by the linker and the dynamic loader, so
-	the numbering only needs to be consistent across this toolchain
-	and uClibc-ng.  */
-     RELOC_NUMBER (R_XTENSA_GOT, 64)
+     /* 32-bit absolute address computed as S + A, with the addend taken
+	only from r_addend as the generic ABI requires.  Unlike R_XTENSA_32,
+	which is partial_inplace, the contents of the relocated word do not
+	contribute to the result.  */
+     RELOC_NUMBER (R_XTENSA_32_ABS, 64)
+     /* FDPIC relocations.  R_XTENSA_FUNCDESC, R_XTENSA_FUNCDESC_VALUE
+	and R_XTENSA_TLSDESC match the uClibc-ng definitions.  The GOT
+	family is link-time only (never seen by the dynamic loader) and
+	occupies unused slots around them.  */
      RELOC_NUMBER (R_XTENSA_GOTOFF, 65)
      RELOC_NUMBER (R_XTENSA_GOTFUNCDESC, 66)
      RELOC_NUMBER (R_XTENSA_GOTOFFFUNCDESC, 67)
@@ -112,10 +113,13 @@ START_RELOC_NUMBERS (elf_xtensa_reloc_type)
      /* Link-time offset of an 8-byte TLS descriptor in the module GOT.
 	The dynamic loader only sees R_XTENSA_TLSDESC below.  */
      RELOC_NUMBER (R_XTENSA_GOTTLSDESC, 70)
-     /* 63 is now assigned upstream to PDIFF_ULEB128.  Keep the
-	FDPIC symbol relocation in the previously unused slot 71.  */
+     /* 63 is assigned upstream to PDIFF_ULEB128.  Keep the FDPIC
+	symbol relocation in slot 71 (matching uClibc-ng).  */
      RELOC_NUMBER (R_XTENSA_SYM32, 71)
      RELOC_NUMBER (R_XTENSA_TLSDESC, 72)
+     /* 64 is now assigned upstream to R_XTENSA_32_ABS.  Keep the
+	link-time FDPIC GOT slot relocation in unused slot 73.  */
+     RELOC_NUMBER (R_XTENSA_GOT, 73)
 END_RELOC_NUMBERS (R_XTENSA_max)
 
 /* OSABI value identifying FDPIC objects, per the Xtensa FDPIC ABI
@@ -157,6 +161,9 @@ END_RELOC_NUMBERS (R_XTENSA_max)
 #define XTENSA_INSN_SEC_NAME ".xt.insn"
 #define XTENSA_LIT_SEC_NAME  ".xt.lit"
 #define XTENSA_PROP_SEC_NAME ".xt.prop"
+
+#define XTENSA_PROPERTY_SEC_NAMES \
+  { XTENSA_INSN_SEC_NAME, XTENSA_LIT_SEC_NAME, XTENSA_PROP_SEC_NAME }
 
 typedef struct property_table_entry_t
 {

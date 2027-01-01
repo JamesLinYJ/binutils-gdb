@@ -1,4 +1,4 @@
-/* Low level interface for debugging AIX 4.3+ pthreads.
+/* Low level interface for debugging AIX 7.2+ pthreads.
 
    Copyright (C) 1999-2026 Free Software Foundation, Inc.
    Written by Nick Duffek <nsd@redhat.com>.
@@ -19,7 +19,7 @@
    along with this program.  If not, see <http://www.gnu.org/licenses/>.  */
 
 
-/* This module uses the libpthdebug.a library provided by AIX 4.3+ for
+/* This module uses the libpthdebug.a library provided by AIX 7.2+ for
    debugging pthread applications.
 
    Some name prefix conventions:
@@ -56,28 +56,19 @@
 #include <sys/pthdebug.h>
 #include <unordered_set>
 
-#if !HAVE_DECL_GETTHRDS
-extern int getthrds (pid_t, struct thrdsinfo64 *, int, tid_t *, int);
-#endif
-
 /* Whether to emit debugging output.  */
 static bool debug_aix_thread;
 
-/* In AIX 5.1, functions use pthdb_tid_t instead of tid_t.  */
-#ifndef PTHDB_VERSION_3
-#define pthdb_tid_t	tid_t
-#endif
-
 /* Success and failure values returned by pthdb callbacks.  */
 
-#define PDC_SUCCESS	PTHDB_SUCCESS
-#define PDC_FAILURE	PTHDB_CALLBACK
+#define PDC_SUCCESS PTHDB_SUCCESS
+#define PDC_FAILURE PTHDB_CALLBACK
 
 /* Private data attached to each element in GDB's thread list.  */
 
 struct aix_thread_info : public private_thread_info
 {
-  pthdb_pthread_t pdtid;	 /* thread's libpthdebug id */
+  pthdb_pthread_t pdtid; /* thread's libpthdebug id */
 };
 
 /* Return the aix_thread_info attached to THREAD.  */
@@ -90,7 +81,8 @@ get_aix_thread_info (thread_info *thread)
 
 /* Information about a thread of which libpthdebug is aware.  */
 
-struct pd_thread {
+struct pd_thread
+{
   pthdb_pthread_t pdtid;
   pthread_t pthid;
   pthdb_tid_t tid;
@@ -174,21 +166,21 @@ static pthdb_callbacks_t pd_callbacks = {
 struct aix_thread_variables
 {
   /* Whether the current application is debuggable by pthdb.  */
-  int pd_able;
+  bool pd_able = false;
 
   /* Whether a threaded application is being debugged.  */
-  int pd_active;
+  bool pd_active = false;
 
   /* Current pthdb session.  */
-  pthdb_session_t pd_session;
+  pthdb_session_t pd_session = 0;
 
   /* Address of the function that libpthread will call when libpthdebug
    is ready to be initialized.  */
-  CORE_ADDR pd_brk_addr;
+  CORE_ADDR pd_brk_addr = 0;
 
   /* Whether the current architecture is 64-bit.
    Only valid when pd_able is true.  */
-  int arch64;
+  bool arch64 = false;
 
   /* Describes the number of thread exit events reported.  */
   std::unordered_set<pthdb_pthread_t> exited_threads;
@@ -236,48 +228,83 @@ pd_status2str (int status)
 {
   switch (status)
     {
-    case PTHDB_SUCCESS:		return "SUCCESS";
-    case PTHDB_NOSYS:		return "NOSYS";
-    case PTHDB_NOTSUP:		return "NOTSUP";
-    case PTHDB_BAD_VERSION:	return "BAD_VERSION";
-    case PTHDB_BAD_USER:	return "BAD_USER";
-    case PTHDB_BAD_SESSION:	return "BAD_SESSION";
-    case PTHDB_BAD_MODE:	return "BAD_MODE";
-    case PTHDB_BAD_FLAGS:	return "BAD_FLAGS";
-    case PTHDB_BAD_CALLBACK:	return "BAD_CALLBACK";
-    case PTHDB_BAD_POINTER:	return "BAD_POINTER";
-    case PTHDB_BAD_CMD:		return "BAD_CMD";
-    case PTHDB_BAD_PTHREAD:	return "BAD_PTHREAD";
-    case PTHDB_BAD_ATTR:	return "BAD_ATTR";
-    case PTHDB_BAD_MUTEX:	return "BAD_MUTEX";
-    case PTHDB_BAD_MUTEXATTR:	return "BAD_MUTEXATTR";
-    case PTHDB_BAD_COND:	return "BAD_COND";
-    case PTHDB_BAD_CONDATTR:	return "BAD_CONDATTR";
-    case PTHDB_BAD_RWLOCK:	return "BAD_RWLOCK";
-    case PTHDB_BAD_RWLOCKATTR:	return "BAD_RWLOCKATTR";
-    case PTHDB_BAD_KEY:		return "BAD_KEY";
-    case PTHDB_BAD_PTID:	return "BAD_PTID";
-    case PTHDB_BAD_TID:		return "BAD_TID";
-    case PTHDB_CALLBACK:	return "CALLBACK";
-    case PTHDB_CONTEXT:		return "CONTEXT";
-    case PTHDB_HELD:		return "HELD";
-    case PTHDB_NOT_HELD:	return "NOT_HELD";
-    case PTHDB_MEMORY:		return "MEMORY";
-    case PTHDB_NOT_PTHREADED:	return "NOT_PTHREADED";
-    case PTHDB_SYMBOL:		return "SYMBOL";
-    case PTHDB_NOT_AVAIL:	return "NOT_AVAIL";
-    case PTHDB_INTERNAL:	return "INTERNAL";
-    default:			return "UNKNOWN";
+    case PTHDB_SUCCESS:
+      return "SUCCESS";
+    case PTHDB_NOSYS:
+      return "NOSYS";
+    case PTHDB_NOTSUP:
+      return "NOTSUP";
+    case PTHDB_BAD_VERSION:
+      return "BAD_VERSION";
+    case PTHDB_BAD_USER:
+      return "BAD_USER";
+    case PTHDB_BAD_SESSION:
+      return "BAD_SESSION";
+    case PTHDB_BAD_MODE:
+      return "BAD_MODE";
+    case PTHDB_BAD_FLAGS:
+      return "BAD_FLAGS";
+    case PTHDB_BAD_CALLBACK:
+      return "BAD_CALLBACK";
+    case PTHDB_BAD_POINTER:
+      return "BAD_POINTER";
+    case PTHDB_BAD_CMD:
+      return "BAD_CMD";
+    case PTHDB_BAD_PTHREAD:
+      return "BAD_PTHREAD";
+    case PTHDB_BAD_ATTR:
+      return "BAD_ATTR";
+    case PTHDB_BAD_MUTEX:
+      return "BAD_MUTEX";
+    case PTHDB_BAD_MUTEXATTR:
+      return "BAD_MUTEXATTR";
+    case PTHDB_BAD_COND:
+      return "BAD_COND";
+    case PTHDB_BAD_CONDATTR:
+      return "BAD_CONDATTR";
+    case PTHDB_BAD_RWLOCK:
+      return "BAD_RWLOCK";
+    case PTHDB_BAD_RWLOCKATTR:
+      return "BAD_RWLOCKATTR";
+    case PTHDB_BAD_KEY:
+      return "BAD_KEY";
+    case PTHDB_BAD_PTID:
+      return "BAD_PTID";
+    case PTHDB_BAD_TID:
+      return "BAD_TID";
+    case PTHDB_CALLBACK:
+      return "CALLBACK";
+    case PTHDB_CONTEXT:
+      return "CONTEXT";
+    case PTHDB_HELD:
+      return "HELD";
+    case PTHDB_NOT_HELD:
+      return "NOT_HELD";
+    case PTHDB_MEMORY:
+      return "MEMORY";
+    case PTHDB_NOT_PTHREADED:
+      return "NOT_PTHREADED";
+    case PTHDB_SYMBOL:
+      return "SYMBOL";
+    case PTHDB_NOT_AVAIL:
+      return "NOT_AVAIL";
+    case PTHDB_INTERNAL:
+      return "INTERNAL";
+    default:
+      return "UNKNOWN";
     }
 }
 
-/* A call to ptrace(REQ, ID, ...) just returned RET.  Check for
-   exceptional conditions and either return nonlocally or else return
-   1 for success and 0 for failure.  */
+/* Call ptrace64 (REQ, ID, ADDR, DATA, BUF).  Check for exceptional
+   conditions and either return nonlocally or else return 1 for success
+   and 0 for failure (or -1 where applicable).  */
 
 static int
-ptrace_check (int req, int id, int ret)
+ptrace64aix (int req, int id, long long addr, int data, int *buf)
 {
+  errno = 0;
+  int ret = ptrace64 (req, id, addr, data, buf);
+
   if (ret == 0 && !errno)
     return 1;
 
@@ -299,56 +326,19 @@ ptrace_check (int req, int id, int ret)
 			req, id, ret, errno);
 	  return ret == -1 ? 0 : 1;
 	}
-	break;
-     case PTT_READ_VEC:
-     case PTT_READ_VSX:
-	if (debug_aix_thread)
-	  gdb_printf (gdb_stdlog,
-		      "ptrace (%d, %d) = %d (errno = %d)\n",
-		      req, id, ret, errno);
-	if (ret == -1)
-	  return -1;
-	break;
+      break;
+    case PTT_READ_VEC:
+    case PTT_READ_VSX:
+      if (debug_aix_thread)
+	gdb_printf (gdb_stdlog, "ptrace (%d, %d) = %d (errno = %d)\n",
+		    req, id, ret, errno);
+      if (ret == -1)
+	return -1;
+      break;
     }
   error (_("aix-thread: ptrace (%d, %d) returned %d (errno = %d %s)"),
 	 req, id, ret, errno, safe_strerror (errno));
   return 0;  /* Not reached.  */
-}
-
-/* Call ptracex (REQ, ID, ADDR, DATA, BUF) or
-   ptrace64 (REQ, ID, ADDR, DATA, BUF) if HAVE_PTRACE64.
-   Return success.  */
-
-#ifdef HAVE_PTRACE64
-# define ptracex(request, pid, addr, data, buf) \
-	 ptrace64 (request, pid, addr, data, buf)
-#endif
-
-static int
-ptrace64aix (int req, int id, long long addr, int data, int *buf)
-{
-  errno = 0;
-  return ptrace_check (req, id, ptracex (req, id, addr, data, buf));
-}
-
-/* Call ptrace (REQ, ID, ADDR, DATA, BUF) or
-   ptrace64 (REQ, ID, ADDR, DATA, BUF) if HAVE_PTRACE64.
-   Return success.  */
-
-#ifdef HAVE_PTRACE64
-# define ptrace(request, pid, addr, data, buf) \
-	 ptrace64 (request, pid, addr, data, buf)
-# define addr_ptr long long
-#else
-# define addr_ptr int *
-#endif
-
-static int
-ptrace32 (int req, int id, addr_ptr addr, int data, int *buf)
-{
-  errno = 0;
-  return ptrace_check (req, id,
-		       ptrace (req, id, addr, data, buf));
 }
 
 /* If *PIDP is a composite process/thread id, convert it to a
@@ -368,7 +358,8 @@ pid_to_prc (ptid_t *ptidp)
    the address of SYMBOLS[<i>].name.  */
 
 static int
-pdc_symbol_addrs (pthdb_user_t user_current_pid, pthdb_symbol_t *symbols, int count)
+pdc_symbol_addrs (pthdb_user_t user_current_pid, pthdb_symbol_t *symbols,
+		  int count)
 {
   int i;
   char *name;
@@ -420,11 +411,10 @@ pdc_read_regs (pthdb_user_t user_current_pid,
 	       unsigned long long flags,
 	       pthdb_context_t *context)
 {
-  /* This function doesn't appear to be used, so we could probably
-   just return 0 here.  HOWEVER, if it is not defined, the OS will
-   complain and several thread debug functions will fail.  In case
-   this is needed, I have implemented what I think it should do,
-   however this code is untested.  */
+  /* This function does not appear to be called during normal debugging,
+     but it must be registered: if the callback is absent the OS refuses
+     to initialise the pthdb session and several thread-debug functions
+     fail.  */
 
   uint64_t gprs64[ppc_num_gprs];
   uint32_t gprs32[ppc_num_gprs];
@@ -444,25 +434,25 @@ pdc_read_regs (pthdb_user_t user_current_pid,
     {
       if (data->arch64)
 	{
-	  if (!ptrace64aix (PTT_READ_GPRS, tid,
-			    (unsigned long) gprs64, 0, NULL))
+	  if (!ptrace64aix (PTT_READ_GPRS, tid, (long long) gprs64, 0, NULL))
 	    memset (gprs64, 0, sizeof (gprs64));
-	  memcpy (context->gpr, gprs64, sizeof(gprs64));
+	  memcpy (context->gpr, gprs64, sizeof (gprs64));
 	}
       else
 	{
-	  if (!ptrace32 (PTT_READ_GPRS, tid, (uintptr_t) gprs32, 0, NULL))
+	  if (!ptrace64aix (PTT_READ_GPRS, tid, (long long) gprs32, 0, NULL))
 	    memset (gprs32, 0, sizeof (gprs32));
-	  memcpy (context->gpr, gprs32, sizeof(gprs32));
+	  for (int i = 0; i < ppc_num_gprs; i++)
+	    context->gpr[i] = gprs32[i];
 	}
     }
 
   /* Floating-point registers.  */
   if (flags & PTHDB_FLAG_FPRS)
     {
-      if (!ptrace32 (PTT_READ_FPRS, tid, (uintptr_t) fprs, 0, NULL))
+      if (!ptrace64aix (PTT_READ_FPRS, tid, (long long) fprs, 0, NULL))
 	memset (fprs, 0, sizeof (fprs));
-      memcpy (context->fpr, fprs, sizeof(fprs));
+      memcpy (context->fpr, fprs, sizeof (fprs));
     }
 
   /* Special-purpose registers.  */
@@ -470,53 +460,42 @@ pdc_read_regs (pthdb_user_t user_current_pid,
     {
       if (data->arch64)
 	{
-	  if (!ptrace64aix (PTT_READ_SPRS, tid,
-			    (unsigned long) &sprs64, 0, NULL))
+	  if (!ptrace64aix (PTT_READ_SPRS, tid, (long long) &sprs64, 0, NULL))
 	    memset (&sprs64, 0, sizeof (sprs64));
-	  memcpy (&context->msr, &sprs64, sizeof(sprs64));
+	  memcpy (&context->msr, &sprs64, sizeof (sprs64));
 	}
       else
 	{
-	  if (!ptrace32 (PTT_READ_SPRS, tid, (uintptr_t) &sprs32, 0, NULL))
+	  if (!ptrace64aix (PTT_READ_SPRS, tid, (long long) &sprs32, 0, NULL))
 	    memset (&sprs32, 0, sizeof (sprs32));
-	  memcpy (&context->msr, &sprs32, sizeof(sprs32));
+	  context->iar = sprs32.pt_iar;
+	  context->msr = sprs32.pt_msr;
+	  context->cr = sprs32.pt_cr;
+	  context->lr = sprs32.pt_lr;
+	  context->ctr = sprs32.pt_ctr;
+	  context->xer = sprs32.pt_xer;
+	  context->fpscr = sprs32.pt_fpscr;
+	  context->fpscrx = sprs32.pt_fpscrx;
+	  context->mq = sprs32.pt_mq;
 	}
     }
 
   /* vector registers.  */
   __vmx_context_t vmx;
-  if (__power_vmx() && (flags & PTHDB_FLAG_REGS))
+  if (__power_vmx () && (flags & PTHDB_FLAG_REGS))
     {
-      if (data->arch64)
-	{
-	  if (!ptrace64aix (PTT_READ_VEC, tid, (long long) &vmx, 0, 0))
-	    memset (&vmx, 0, sizeof (vmx));
-	  memcpy (&context->vmx, &vmx, sizeof(__vmx_context_t));
-	}
-      else
-	{
-	  if (!ptrace32 (PTT_READ_VEC, tid, (long long) &vmx, 0, 0))
-	    memset (&vmx, 0, sizeof (vmx));
-	   memcpy (&context->vmx, &vmx, sizeof(__vmx_context_t));
-	}
+      if (!ptrace64aix (PTT_READ_VEC, tid, (long long) &vmx, 0, 0))
+	memset (&vmx, 0, sizeof (vmx));
+      memcpy (&context->vmx, &vmx, sizeof (__vmx_context_t));
     }
 
   /* vsx registers.  */
   __vsx_context_t vsx;
-  if (__power_vsx() && (flags & PTHDB_FLAG_REGS))
+  if (__power_vsx () && (flags & PTHDB_FLAG_REGS))
     {
-      if (data->arch64)
-	{
-	  if (!ptrace64aix (PTT_READ_VSX, tid, (long long) &vsx, 0, 0))
-	    memset (&vsx, 0, sizeof (vsx));
-	  memcpy (&context->vsx, &vsx, sizeof(__vsx_context_t));
-	}
-      else
-	{
-	  if (!ptrace32 (PTT_READ_VSX, tid, (long long) &vsx, 0, 0))
-	    memset (&vsx, 0, sizeof (vsx));
-	  memcpy (&context->vsx, &vsx, sizeof(__vsx_context_t));
-	}
+      if (!ptrace64aix (PTT_READ_VSX, tid, (long long) &vsx, 0, 0))
+	memset (&vsx, 0, sizeof (vsx));
+      memcpy (&context->vsx, &vsx, sizeof (__vsx_context_t));
     }
   return 0;
 }
@@ -531,14 +510,12 @@ pdc_write_regs (pthdb_user_t user_current_pid,
 		unsigned long long flags,
 		pthdb_context_t *context)
 {
-  /* This function doesn't appear to be used, so we could probably
-     just return 0 here.  HOWEVER, if it is not defined, the OS will
-     complain and several thread debug functions will fail.  In case
-     this is needed, I have implemented what I think it should do,
-     however this code is untested.  */
+  /* This function does not appear to be called during normal debugging,
+     but it must be registered: if the callback is absent the OS refuses
+     to initialise the pthdb session and several thread-debug functions
+     fail.  */
 
   struct aix_thread_variables *data;
-
   data = get_thread_data_helper_for_pid (user_current_pid);
 
   if (debug_aix_thread)
@@ -549,49 +526,52 @@ pdc_write_regs (pthdb_user_t user_current_pid,
   if (flags & PTHDB_FLAG_GPRS)
     {
       if (data->arch64)
-	ptrace64aix (PTT_WRITE_GPRS, tid,
-		     (unsigned long) context->gpr, 0, NULL);
+	ptrace64aix (PTT_WRITE_GPRS, tid, (long long) context->gpr, 0, NULL);
       else
-	ptrace32 (PTT_WRITE_GPRS, tid, (uintptr_t) context->gpr, 0, NULL);
+	{
+	  uint32_t gprs32[ppc_num_gprs];
+	  for (int i = 0; i < ppc_num_gprs; i++)
+	    gprs32[i] = context->gpr[i];
+	  ptrace64aix (PTT_WRITE_GPRS, tid, (long long) gprs32, 0, NULL);
+	}
     }
 
- /* Floating-point registers.  */
+  /* Floating-point registers.  */
   if (flags & PTHDB_FLAG_FPRS)
-    {
-      ptrace32 (PTT_WRITE_FPRS, tid, (uintptr_t) context->fpr, 0, NULL);
-    }
+    ptrace64aix (PTT_WRITE_FPRS, tid, (long long) context->fpr, 0, NULL);
 
   /* Special-purpose registers.  */
   if (flags & PTHDB_FLAG_SPRS)
     {
       if (data->arch64)
-	{
-	  ptrace64aix (PTT_WRITE_SPRS, tid,
-		       (unsigned long) &context->msr, 0, NULL);
-	}
+	ptrace64aix (PTT_WRITE_SPRS, tid, (long long) &context->msr, 0, NULL);
       else
 	{
-	  ptrace32 (PTT_WRITE_SPRS, tid, (uintptr_t) &context->msr, 0, NULL);
+	  struct ptsprs sprs32;
+
+	  /* Pre-fetch so the reserved fields are preserved.  */
+	  if (!ptrace64aix (PTT_READ_SPRS, tid, (long long) &sprs32, 0, NULL))
+	    memset (&sprs32, 0, sizeof (sprs32));
+	  sprs32.pt_iar = context->iar;
+	  sprs32.pt_msr = context->msr;
+	  sprs32.pt_cr = context->cr;
+	  sprs32.pt_lr = context->lr;
+	  sprs32.pt_ctr = context->ctr;
+	  sprs32.pt_xer = context->xer;
+	  sprs32.pt_fpscr = context->fpscr;
+	  sprs32.pt_fpscrx = context->fpscrx;
+	  sprs32.pt_mq = context->mq;	/* MQ is legacy; present in ptsprs.  */
+	  ptrace64aix (PTT_WRITE_SPRS, tid, (long long) &sprs32, 0, NULL);
 	}
     }
 
   /* vector registers.  */
-  if (__power_vmx() && (flags & PTHDB_FLAG_REGS))
-    {
-      if (data->arch64)
-	ptrace64aix (PTT_WRITE_VEC, tid, (unsigned long) &context->vmx, 0, 0);
-      else
-	ptrace32 (PTT_WRITE_VEC, tid, (uintptr_t) &context->vmx, 0, 0);
-    }
+  if (__power_vmx () && (flags & PTHDB_FLAG_REGS))
+    ptrace64aix (PTT_WRITE_VEC, tid, (long long) &context->vmx, 0, 0);
 
   /* vsx registers.  */
-  if (__power_vsx() && (flags & PTHDB_FLAG_REGS))
-    {
-      if (data->arch64)
-	ptrace64aix (PTT_WRITE_VSX, tid, (unsigned long) &context->vsx, 0, 0);
-      else
-	ptrace32 (PTT_WRITE_VSX, tid, (uintptr_t) &context->vsx, 0, 0);
-    }
+  if (__power_vsx () && (flags & PTHDB_FLAG_REGS))
+    ptrace64aix (PTT_WRITE_VSX, tid, (long long) &context->vsx, 0, 0);
   return 0;
 }
 
@@ -636,7 +616,8 @@ pdc_write_data (pthdb_user_t user_current_pid, void *buf,
 
   if (debug_aix_thread)
     gdb_printf (gdb_stdlog,
-		"pdc_write_data (user_current_pid = %ld, buf = 0x%lx, addr = %s, len = %ld)\n",
+		"pdc_write_data (user_current_pid = %ld, buf = 0x%lx,"
+		" addr = %s, len = %ld)\n",
 		user_current_pid, (long) buf, hex_string (addr), len);
 
   {
@@ -682,7 +663,8 @@ pdc_realloc (pthdb_user_t user_current_pid, void *buf, size_t len, void **bufp)
 {
   if (debug_aix_thread)
     gdb_printf (gdb_stdlog,
-		"pdc_realloc (user_current_pid = %ld, buf = 0x%lx, len = %ld, bufp = 0x%lx)\n",
+		"pdc_realloc (user_current_pid = %ld, buf = 0x%lx,"
+		" len = %ld, bufp = 0x%lx)\n",
 		user_current_pid, (long) buf, len, (long) bufp);
   *bufp = xrealloc (buf, len);
   if (debug_aix_thread)
@@ -707,7 +689,7 @@ pdc_dealloc (pthdb_user_t user_current_pid, void *buf)
 
 /* Return a printable representation of pthread STATE.  */
 
-static char *
+static const char *
 state2str (pthdb_state_t state)
 {
   switch (state)
@@ -808,7 +790,7 @@ sync_threadlists (pid_t pid)
       if (state == PST_TERM)
 	{
 	  if (data->exited_threads.count (pdtid) != 0)
-	     continue;
+	    continue;
 	}
 
       /* If this thread has never been reported to GDB, add it.  */
@@ -827,7 +809,7 @@ sync_threadlists (pid_t pid)
 	    }
 	  else
 	    add_thread_with_info (proc_target, ptid,
-		private_thread_info_up (priv));
+				  private_thread_info_up (priv));
 	}
 
       /* The thread is terminated. Remove it.  */
@@ -894,9 +876,9 @@ pd_update (pid_t pid)
 
   tid = get_signaled_thread (pid);
   if (tid != 0)
-    thread = find_thread ([&] (thread_info *thread)
+    thread = find_thread ([&] (thread_info *tp)
       {
-	return thread->ptid.lwp () == tid;
+	return tp->ptid.lwp () == tid;
       });
   if (!thread)
     ptid = ptid_t (pid);
@@ -921,7 +903,7 @@ pd_activate (pid_t pid)
 			       PTHDB_FLAG_REGS, &pd_callbacks,
 			       &data->pd_session);
   if (status == PTHDB_SUCCESS)
-    data->pd_active = 1;
+    data->pd_active = true;
 }
 
 /* AIX implementation of update_thread_list.  */
@@ -986,7 +968,7 @@ pd_enable (inferior *inf)
 
   /* Prepare for thread debugging.  */
   current_inferior ()->push_target (&aix_thread_ops);
-  data->pd_able = 1;
+  data->pd_able = true;
 
   /* If we're debugging a core file or an attached inferior, the
      pthread library may already have been initialized, so try to
@@ -1009,8 +991,8 @@ pd_disable (inferior *inf)
   pthdb_session_destroy (data->pd_session);
 
   pid_to_prc (&inferior_ptid);
-  data->pd_active = 0;
-  data->pd_able = 0;
+  data->pd_active = false;
+  data->pd_able = false;
   current_inferior ()->unpush_target (&aix_thread_ops);
 }
 
@@ -1052,9 +1034,6 @@ aix_thread_target::resume (ptid_t ptid, int step, enum gdb_signal sig)
 {
   struct thread_info *thread;
   pthdb_tid_t tid[2];
-  struct aix_thread_variables *data;
-
-  data = get_thread_data_helper_for_ptid (ptid);
 
   if (ptid.tid () == 0)
     {
@@ -1070,20 +1049,14 @@ aix_thread_target::resume (ptid_t ptid, int step, enum gdb_signal sig)
 	error (_("aix-thread resume: unknown pthread %ld"),
 	       ptid.lwp ());
 
-      aix_thread_info *priv = get_aix_thread_info (thread);
-
       tid[0] = ptid.lwp ();
       if (tid[0] == PTHDB_INVALID_TID)
 	error (_("aix-thread resume: no tid for pthread %ld"),
 	       ptid.lwp ());
       tid[1] = 0;
 
-      if (data->arch64)
-	ptrace64aix (PTT_CONTINUE, tid[0], (long long) 1,
-		     gdb_signal_to_host (sig), (PTRACE_TYPE_ARG5) tid);
-      else
-	ptrace32 (PTT_CONTINUE, tid[0], (addr_ptr) 1,
-		  gdb_signal_to_host (sig), (PTRACE_TYPE_ARG5) tid);
+      ptrace64aix (PTT_CONTINUE, tid[0], (long long) 1,
+		   gdb_signal_to_host (sig), (PTRACE_TYPE_ARG5) tid);
     }
 }
 
@@ -1302,10 +1275,10 @@ fetch_regs_user_thread (struct regcache *regcache, pthdb_pthread_t pdtid)
 
   if (data->arch64)
     supply_sprs64 (regcache, ctx.iar, ctx.msr, ctx.cr, ctx.lr, ctx.ctr,
-			     ctx.xer, ctx.fpscr);
+		   ctx.xer, ctx.fpscr);
   else
     supply_sprs32 (regcache, ctx.iar, ctx.msr, ctx.cr, ctx.lr, ctx.ctr,
-			     ctx.xer, ctx.fpscr);
+		   ctx.xer, ctx.fpscr);
 
   /* Altivec registers.  */
   supply_altivec_regs (regcache, ctx.vmx);
@@ -1357,14 +1330,13 @@ fetch_regs_kernel_thread (struct regcache *regcache, int regno,
     {
       if (data->arch64)
 	{
-	  if (!ptrace64aix (PTT_READ_GPRS, tid,
-			    (unsigned long) gprs64, 0, NULL))
+	  if (!ptrace64aix (PTT_READ_GPRS, tid, (long long) gprs64, 0, NULL))
 	    memset (gprs64, 0, sizeof (gprs64));
 	  supply_gprs64 (regcache, gprs64);
 	}
       else
 	{
-	  if (!ptrace32 (PTT_READ_GPRS, tid, (uintptr_t) gprs32, 0, NULL))
+	  if (!ptrace64aix (PTT_READ_GPRS, tid, (long long) gprs32, 0, NULL))
 	    memset (gprs32, 0, sizeof (gprs32));
 	  for (i = 0; i < ppc_num_gprs; i++)
 	    supply_reg32 (regcache, tdep->ppc_gp0_regnum + i, gprs32[i]);
@@ -1376,12 +1348,9 @@ fetch_regs_kernel_thread (struct regcache *regcache, int regno,
     {
       int ret = 0;
       __vmx_context_t vmx;
-      if (data->arch64)
-	ret = ptrace64aix (PTT_READ_VEC, tid, (long long) &vmx, 0, 0);
-      else
-	ret = ptrace32 (PTT_READ_VEC, tid, (uintptr_t) &vmx, 0, 0);
+      ret = ptrace64aix (PTT_READ_VEC, tid, (long long) &vmx, 0, 0);
       if (ret < 0)
-	memset(&vmx, 0, sizeof(__vmx_context_t));
+	memset (&vmx, 0, sizeof (__vmx_context_t));
       for (i = 0; i < ppc_num_vrs; i++)
 	regcache->raw_supply (tdep->ppc_vr0_regnum + i, &(vmx.__vr[i]));
       regcache->raw_supply (tdep->ppc_vrsave_regnum, &(vmx.__vrsave));
@@ -1393,12 +1362,9 @@ fetch_regs_kernel_thread (struct regcache *regcache, int regno,
     {
       __vsx_context_t vsx;
       int ret = 0;
-      if (data->arch64)
-	ret = ptrace64aix (PTT_READ_VSX, tid, (long long) &vsx, 0, 0);
-      else
-	ret = ptrace32 (PTT_READ_VSX, tid, (long long) &vsx, 0, 0);
+      ret = ptrace64aix (PTT_READ_VSX, tid, (long long) &vsx, 0, 0);
       if (ret < 0)
-	memset(&vsx, 0, sizeof(__vsx_context_t));
+	memset (&vsx, 0, sizeof (__vsx_context_t));
       for (i = 0; i < ppc_num_vshrs; i++)
 	regcache->raw_supply (tdep->ppc_vsr0_upper_regnum + i, &(vsx.__vsr_dw1[i]));
     }
@@ -1410,7 +1376,7 @@ fetch_regs_kernel_thread (struct regcache *regcache, int regno,
 	  || (regno >= tdep->ppc_fp0_regnum
 	      && regno < tdep->ppc_fp0_regnum + ppc_num_fprs)))
     {
-      if (!ptrace32 (PTT_READ_FPRS, tid, (uintptr_t) fprs, 0, NULL))
+      if (!ptrace64aix (PTT_READ_FPRS, tid, (long long) fprs, 0, NULL))
 	memset (fprs, 0, sizeof (fprs));
       supply_fprs (regcache, fprs);
     }
@@ -1421,8 +1387,7 @@ fetch_regs_kernel_thread (struct regcache *regcache, int regno,
     {
       if (data->arch64)
 	{
-	  if (!ptrace64aix (PTT_READ_SPRS, tid,
-			    (unsigned long) &sprs64, 0, NULL))
+	  if (!ptrace64aix (PTT_READ_SPRS, tid, (long long) &sprs64, 0, NULL))
 	    memset (&sprs64, 0, sizeof (sprs64));
 	  supply_sprs64 (regcache, sprs64.pt_iar, sprs64.pt_msr,
 			 sprs64.pt_cr, sprs64.pt_lr, sprs64.pt_ctr,
@@ -1430,7 +1395,7 @@ fetch_regs_kernel_thread (struct regcache *regcache, int regno,
 	}
       else
 	{
-	  if (!ptrace32 (PTT_READ_SPRS, tid, (uintptr_t) &sprs32, 0, NULL))
+	  if (!ptrace64aix (PTT_READ_SPRS, tid, (long long) &sprs32, 0, NULL))
 	    memset (&sprs32, 0, sizeof (sprs32));
 	  supply_sprs32 (regcache, sprs32.pt_iar, sprs32.pt_msr, sprs32.pt_cr,
 			 sprs32.pt_lr, sprs32.pt_ctr, sprs32.pt_xer,
@@ -1461,7 +1426,7 @@ aix_thread_target::fetch_registers (struct regcache *regcache, int regno)
     {
       thread = current_inferior ()->find_thread (regcache->ptid ());
       aix_thread_info *priv = get_aix_thread_info (thread);
-      tid = regcache->ptid().lwp ();
+      tid = regcache->ptid ().lwp ();
 
       if (tid == PTHDB_INVALID_TID)
 	fetch_regs_user_thread (regcache, priv->pdtid);
@@ -1480,9 +1445,10 @@ fill_altivec (const struct regcache *regcache, __vmx_context_t *vmx)
   int regno;
 
   for (regno = 0; regno < ppc_num_vrs; regno++)
-    if (REG_VALID == regcache->get_register_status (tdep->ppc_vr0_regnum + regno))
+    if (REG_VALID == regcache->get_register_status
+	(tdep->ppc_vr0_regnum + regno))
       regcache->raw_collect (tdep->ppc_vr0_regnum + regno,
-				     &(vmx->__vr[regno]));
+			     &(vmx->__vr[regno]));
 
   if (REG_VALID == regcache->get_register_status (tdep->ppc_vrsave_regnum))
     regcache->raw_collect (tdep->ppc_vrsave_regnum, &(vmx->__vrsave));
@@ -1493,14 +1459,15 @@ fill_altivec (const struct regcache *regcache, __vmx_context_t *vmx)
 /* Fill vsx registers. */
 
 static void
-fill_vsx (const struct regcache *regcache, __vsx_context_t  *vsx)
+fill_vsx (const struct regcache *regcache, __vsx_context_t *vsx)
 {
   struct gdbarch *gdbarch = regcache->arch ();
   ppc_gdbarch_tdep *tdep = gdbarch_tdep<ppc_gdbarch_tdep> (gdbarch);
   int regno;
 
   for (regno = 0; regno < ppc_num_vshrs; regno++)
-    if (REG_VALID == regcache->get_register_status ( tdep->ppc_vsr0_upper_regnum + regno))
+    if (REG_VALID == regcache->get_register_status
+	(tdep->ppc_vsr0_upper_regnum + regno))
       regcache->raw_collect (tdep->ppc_vsr0_upper_regnum + regno,
 			     &(vsx->__vsr_dw1[0]) + regno);
 }
@@ -1516,7 +1483,7 @@ fill_gprs64 (const struct regcache *regcache, uint64_t *vals)
 
   for (regno = 0; regno < ppc_num_gprs; regno++)
     if (REG_VALID == regcache->get_register_status
-		       (tdep->ppc_gp0_regnum + regno))
+	(tdep->ppc_gp0_regnum + regno))
       regcache->raw_collect (tdep->ppc_gp0_regnum + regno, vals + regno);
 }
 
@@ -1529,7 +1496,7 @@ fill_gprs32 (const struct regcache *regcache, uint32_t *vals)
 
   for (regno = 0; regno < ppc_num_gprs; regno++)
     if (REG_VALID == regcache->get_register_status
-		       (tdep->ppc_gp0_regnum + regno))
+	(tdep->ppc_gp0_regnum + regno))
       regcache->raw_collect (tdep->ppc_gp0_regnum + regno, vals + regno);
 }
 
@@ -1568,7 +1535,7 @@ fill_sprs64 (const struct regcache *regcache,
      same as the raw size of the PC (in the register cache).  If
      they're not, then either GDB has been built incorrectly, or
      there's some other kind of internal error.  To be really safe,
-     we should check all of the sizes.   */
+     we should check all of the sizes.  */
   gdb_assert (sizeof (*iar) == register_size
 				 (gdbarch, gdbarch_pc_regnum (gdbarch)));
 
@@ -1641,7 +1608,7 @@ store_regs_user_thread (const struct regcache *regcache, pthdb_pthread_t pdtid)
   struct aix_thread_variables *data;
   data = get_thread_data_helper_for_ptid (inferior_ptid);
   __vmx_context_t vmx;
-  __vsx_context_t  vsx;
+  __vsx_context_t vsx;
 
   if (debug_aix_thread)
     gdb_printf (gdb_stdlog,
@@ -1656,9 +1623,9 @@ store_regs_user_thread (const struct regcache *regcache, pthdb_pthread_t pdtid)
 
   /* Fill altivec-registers.  */
 
-  if (__power_vmx())
+  if (__power_vmx ())
     {
-      memset(&vmx, 0, sizeof(__vmx_context_t));
+      memset (&vmx, 0, sizeof (__vmx_context_t));
       for (i = 0; i < ppc_num_vrs; i++)
 	if (REG_VALID == regcache->get_register_status (tdep->ppc_vr0_regnum + i))
 	  {
@@ -1666,17 +1633,18 @@ store_regs_user_thread (const struct regcache *regcache, pthdb_pthread_t pdtid)
 				   &(vmx.__vr[i]));
 	    ctx.vmx.__vr[i] = vmx.__vr[i];
 	  }
-	if (REG_VALID == regcache->get_register_status (tdep->ppc_vrsave_regnum))
-	  ctx.vmx.__vrsave = vmx.__vrsave;
-	if (REG_VALID == regcache->get_register_status (tdep->ppc_vrsave_regnum - 1))
-	  ctx.vmx.__vscr = vmx.__vscr;
+      if (REG_VALID == regcache->get_register_status (tdep->ppc_vrsave_regnum))
+	ctx.vmx.__vrsave = vmx.__vrsave;
+      if (REG_VALID
+	  == regcache->get_register_status (tdep->ppc_vrsave_regnum - 1))
+	ctx.vmx.__vscr = vmx.__vscr;
     }
 
   /* Fill vsx registers. */
 
-  if (__power_vsx())
+  if (__power_vsx ())
     {
-      memset(&vsx, 0, sizeof(__vsx_context_t));
+      memset (&vsx, 0, sizeof (__vsx_context_t));
       for (i = 0; i < ppc_num_vshrs; i++)
 	if (REG_VALID == regcache->get_register_status (tdep->ppc_vsr0_regnum + i))
 	  {
@@ -1711,7 +1679,7 @@ store_regs_user_thread (const struct regcache *regcache, pthdb_pthread_t pdtid)
   if (data->arch64)
     {
       fill_sprs64 (regcache, &ctx.iar, &ctx.msr, &ctx.cr, &ctx.lr, &ctx.ctr,
-			     &ctx.xer, &ctx.fpscr);
+		   &ctx.xer, &ctx.fpscr);
     }
   else
     {
@@ -1721,9 +1689,9 @@ store_regs_user_thread (const struct regcache *regcache, pthdb_pthread_t pdtid)
 	       tmp_fpscr;
 
       fill_sprs32 (regcache, &tmp_iar, &tmp_msr, &tmp_cr, &tmp_lr, &tmp_ctr,
-			     &tmp_xer, &tmp_fpscr);
+		   &tmp_xer, &tmp_fpscr);
       if (REG_VALID == regcache->get_register_status
-			 (gdbarch_pc_regnum (gdbarch)))
+	  (gdbarch_pc_regnum (gdbarch)))
 	ctx.iar = tmp_iar;
       if (REG_VALID == regcache->get_register_status (tdep->ppc_ps_regnum))
 	ctx.msr = tmp_msr;
@@ -1764,7 +1732,7 @@ store_regs_kernel_thread (const struct regcache *regcache, int regno,
   uint32_t gprs32[ppc_num_gprs];
   double fprs[ppc_num_fprs];
   struct ptxsprs sprs64;
-  struct ptsprs  sprs32;
+  struct ptsprs sprs32;
   struct aix_thread_variables *data;
   int ret = 0;
 
@@ -1783,16 +1751,16 @@ store_regs_kernel_thread (const struct regcache *regcache, int regno,
       if (data->arch64)
 	{
 	  /* Pre-fetch: some regs may not be in the cache.  */
-	  ptrace64aix (PTT_READ_GPRS, tid, (unsigned long) gprs64, 0, NULL);
+	  ptrace64aix (PTT_READ_GPRS, tid, (long long) gprs64, 0, NULL);
 	  fill_gprs64 (regcache, gprs64);
-	  ptrace64aix (PTT_WRITE_GPRS, tid, (unsigned long) gprs64, 0, NULL);
+	  ptrace64aix (PTT_WRITE_GPRS, tid, (long long) gprs64, 0, NULL);
 	}
       else
 	{
 	  /* Pre-fetch: some regs may not be in the cache.  */
-	  ptrace32 (PTT_READ_GPRS, tid, (uintptr_t) gprs32, 0, NULL);
+	  ptrace64aix (PTT_READ_GPRS, tid, (long long) gprs32, 0, NULL);
 	  fill_gprs32 (regcache, gprs32);
-	  ptrace32 (PTT_WRITE_GPRS, tid, (uintptr_t) gprs32, 0, NULL);
+	  ptrace64aix (PTT_WRITE_GPRS, tid, (long long) gprs32, 0, NULL);
 	}
     }
 
@@ -1804,9 +1772,9 @@ store_regs_kernel_thread (const struct regcache *regcache, int regno,
 	      && regno < tdep->ppc_fp0_regnum + ppc_num_fprs)))
     {
       /* Pre-fetch: some regs may not be in the cache.  */
-      ptrace32 (PTT_READ_FPRS, tid, (uintptr_t) fprs, 0, NULL);
+      ptrace64aix (PTT_READ_FPRS, tid, (long long) fprs, 0, NULL);
       fill_fprs (regcache, fprs);
-      ptrace32 (PTT_WRITE_FPRS, tid, (uintptr_t) fprs, 0, NULL);
+      ptrace64aix (PTT_WRITE_FPRS, tid, (long long) fprs, 0, NULL);
     }
 
   /* Special-purpose registers.  */
@@ -1816,99 +1784,69 @@ store_regs_kernel_thread (const struct regcache *regcache, int regno,
       if (data->arch64)
 	{
 	  /* Pre-fetch: some registers won't be in the cache.  */
-	  ptrace64aix (PTT_READ_SPRS, tid,
-		       (unsigned long) &sprs64, 0, NULL);
+	  ptrace64aix (PTT_READ_SPRS, tid, (long long) &sprs64, 0, NULL);
 	  fill_sprs64 (regcache, &sprs64.pt_iar, &sprs64.pt_msr,
 		       &sprs64.pt_cr, &sprs64.pt_lr, &sprs64.pt_ctr,
 		       &sprs64.pt_xer, &sprs64.pt_fpscr);
-	  ptrace64aix (PTT_WRITE_SPRS, tid,
-		       (unsigned long) &sprs64, 0, NULL);
+	  ptrace64aix (PTT_WRITE_SPRS, tid, (long long) &sprs64, 0, NULL);
 	}
       else
 	{
-	  /* The contents of "struct ptspr" were declared as "unsigned
-	     long" up to AIX 5.2, but are "unsigned int" since 5.3.
-	     Use temporaries to work around this problem.  Also, add an
-	     assert here to make sure we fail if the system header files
-	     use "unsigned long", and the size of that type is not what
-	     the headers expect.  */
-	  uint32_t tmp_iar, tmp_msr, tmp_cr, tmp_lr, tmp_ctr, tmp_xer,
-		   tmp_fpscr;
-
-	  gdb_assert (sizeof (sprs32.pt_iar) == 4);
-
 	  /* Pre-fetch: some registers won't be in the cache.  */
-	  ptrace32 (PTT_READ_SPRS, tid, (uintptr_t) &sprs32, 0, NULL);
+	  ptrace64aix (PTT_READ_SPRS, tid, (long long) &sprs32, 0, NULL);
 
-	  fill_sprs32 (regcache, &tmp_iar, &tmp_msr, &tmp_cr, &tmp_lr,
-		       &tmp_ctr, &tmp_xer, &tmp_fpscr);
-
-	  sprs32.pt_iar = tmp_iar;
-	  sprs32.pt_msr = tmp_msr;
-	  sprs32.pt_cr = tmp_cr;
-	  sprs32.pt_lr = tmp_lr;
-	  sprs32.pt_ctr = tmp_ctr;
-	  sprs32.pt_xer = tmp_xer;
-	  sprs32.pt_fpscr = tmp_fpscr;
+	  fill_sprs32 (regcache, &sprs32.pt_iar, &sprs32.pt_msr, &sprs32.pt_cr,
+		       &sprs32.pt_lr, &sprs32.pt_ctr, &sprs32.pt_xer,
+		       &sprs32.pt_fpscr);
 
 	  if (tdep->ppc_mq_regnum >= 0)
 	    if (REG_VALID == regcache->get_register_status
-			       (tdep->ppc_mq_regnum))
+		(tdep->ppc_mq_regnum))
 	      regcache->raw_collect (tdep->ppc_mq_regnum, &sprs32.pt_mq);
 
-	  ptrace32 (PTT_WRITE_SPRS, tid, (uintptr_t) &sprs32, 0, NULL);
+	  ptrace64aix (PTT_WRITE_SPRS, tid, (long long) &sprs32, 0, NULL);
 	}
     }
 
-    /* Vector registers.  */
-    if (tdep->ppc_vr0_regnum != -1 && tdep->ppc_vrsave_regnum != -1
-	&& (regno == -1 || (regno >= tdep->ppc_vr0_regnum
-	&& regno <= tdep->ppc_vrsave_regnum)))
-      {
-	__vmx_context_t vmx;
-	if (__power_vmx())
-	  {
-	    if (data->arch64)
-	      ret = ptrace64aix (PTT_READ_VEC, tid, (long long) &vmx, 0, 0);
-	    else
-	      ret = ptrace32 (PTT_READ_VEC, tid, (long long) &vmx, 0, 0);
-	    if (ret > 0)
-	      {
-		fill_altivec(regcache, &vmx);
-		if (data->arch64)
-		  ret = ptrace64aix (PTT_WRITE_VEC, tid, (long long) &vmx, 0, 0);
-		else
-		  ret = ptrace32 (PTT_WRITE_VEC, tid, (long long) &vmx, 0, 0);
-		if (ret < 0)
-		  perror_with_name (_("Unable to store AltiVec register after read"));
-	      }
-	  }
-      }
+  /* Vector registers.  */
+  if (tdep->ppc_vr0_regnum != -1 && tdep->ppc_vrsave_regnum != -1
+      && (regno == -1
+	  || (regno >= tdep->ppc_vr0_regnum
+	      && regno <= tdep->ppc_vrsave_regnum)))
+    {
+      __vmx_context_t vmx;
+      if (__power_vmx ())
+	{
+	  ret = ptrace64aix (PTT_READ_VEC, tid, (long long) &vmx, 0, 0);
+	  if (ret > 0)
+	    {
+	      fill_altivec (regcache, &vmx);
+	      ret = ptrace64aix (PTT_WRITE_VEC, tid, (long long) &vmx, 0, 0);
+	      if (ret < 0)
+		perror_with_name (_("Unable to store AltiVec register after read"));
+	    }
+	}
+    }
 
-    /* VSX registers.  */
-    if (tdep->ppc_vsr0_upper_regnum != -1 && (regno == -1
-	|| (regno >=tdep->ppc_vsr0_upper_regnum
-	&& regno < tdep->ppc_vsr0_upper_regnum + ppc_num_vshrs)))
-      {
-	__vsx_context_t vsx;
-	if (__power_vsx())
-	  {
-	    if (data->arch64)
-	      ret =  ptrace64aix (PTT_READ_VSX, tid, (long long) &vsx, 0, 0);
-	    else
-	      ret =  ptrace32 (PTT_READ_VSX, tid, (long long) &vsx, 0, 0);
-	    if (ret > 0)
-	      {
-		fill_vsx (regcache, &vsx);
-		if (data->arch64)
-		  ret = ptrace64aix (PTT_WRITE_VSX, tid, (long long) &vsx, 0, 0);
-		else
-		  ret = ptrace32 (PTT_WRITE_VSX, tid, (long long) &vsx, 0, 0);
-		if (ret < 0)
-		  perror_with_name (_("Unable to store VSX register after read"));
-	      }
-	  }
-      }
+  /* VSX registers.  */
+  if (tdep->ppc_vsr0_upper_regnum != -1
+      && (regno == -1
+	  || (regno >= tdep->ppc_vsr0_upper_regnum
+	      && regno < tdep->ppc_vsr0_upper_regnum + ppc_num_vshrs)))
+    {
+      __vsx_context_t vsx;
+      if (__power_vsx ())
+	{
+	  ret = ptrace64aix (PTT_READ_VSX, tid, (long long) &vsx, 0, 0);
+	  if (ret > 0)
+	    {
+	      fill_vsx (regcache, &vsx);
+	      ret = ptrace64aix (PTT_WRITE_VSX, tid, (long long) &vsx, 0, 0);
+	      if (ret < 0)
+		perror_with_name (_("Unable to store VSX register after read"));
+	    }
+	}
+    }
 }
 
 /* Store gdb's current view of the register set into the
@@ -1986,12 +1924,8 @@ aix_thread_target::pid_to_str (ptid_t ptid)
   thread_info *thread_info = current_inferior ()->find_thread (ptid);
 
   if (thread_info != NULL && thread_info->priv != NULL)
-    {
-      aix_thread_info *priv = get_aix_thread_info (thread_info);
-
-      return string_printf (_("Thread %s (tid %s)"), pulongest (ptid.tid ()),
-		pulongest (ptid.lwp ()));
-    }
+    return string_printf (_("Thread %s (tid %s)"), pulongest (ptid.tid ()),
+			  pulongest (ptid.lwp ()));
 
   return beneath ()->pid_to_str (ptid);
 }
@@ -2048,7 +1982,7 @@ aix_thread_target::extra_thread_info (struct thread_info *thread)
 
   buf.write ("", 1);
 
-  xfree (ret);			/* Free old buffer.  */
+  xfree (ret); /* Free old buffer.  */
 
   ret = xstrdup (buf.c_str ());
 

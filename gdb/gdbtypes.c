@@ -652,52 +652,6 @@ make_atomic_type (struct type *type)
   return make_qualified_type (type, new_flags, nullptr);
 }
 
-/* Replace the contents of ntype with the type *type.  This changes the
-   contents, rather than the pointer for TYPE_MAIN_TYPE (ntype); thus
-   the changes are propagated to all types in the TYPE_CHAIN.
-
-   In order to build recursive types, it's inevitable that we'll need
-   to update types in place --- but this sort of indiscriminate
-   smashing is ugly, and needs to be replaced with something more
-   controlled.  TYPE_MAIN_TYPE is a step in this direction; it's not
-   clear if more steps are needed.  */
-
-void
-replace_type (struct type *ntype, struct type *type)
-{
-  struct type *chain;
-
-  /* These two types had better be in the same objfile.  Otherwise,
-     the assignment of one type's main type structure to the other
-     will produce a type with references to objects (names; field
-     lists; etc.) allocated on an objfile other than its own.  */
-  gdb_assert (ntype->objfile_owner () == type->objfile_owner ());
-
-  *ntype->main_type = *type->main_type;
-
-  /* The type length is not a part of the main type.  Update it for
-     each type on the variant chain.  */
-  chain = ntype;
-  do
-    {
-      /* Assert that this element of the chain has no address-class bits
-	 set in its flags.  Such type variants might have type lengths
-	 which are supposed to be different from the non-address-class
-	 variants.  This assertion shouldn't ever be triggered because
-	 symbol readers which do construct address-class variants don't
-	 call replace_type().  */
-      gdb_assert (chain->address_class () == 0);
-
-      chain->set_length (type->length ());
-      chain = chain->chain;
-    }
-  while (ntype != chain);
-
-  /* Assert that the two types have equivalent instance qualifiers.
-     This should be true for at least all of our debug readers.  */
-  gdb_assert (ntype->instance_flags () == type->instance_flags ());
-}
-
 /* See gdbtypes.h.  */
 
 type *
@@ -1424,7 +1378,7 @@ smash_to_methodptr_type (struct type *type, struct type *to_type)
 
 void
 smash_to_method_type (struct type *type, struct type *self_type,
-		      struct type *to_type, gdb::array_view<struct field> args,
+		      struct type *to_type, gdb::span<struct field> args,
 		      int varargs)
 {
   smash_type (type);
@@ -1470,25 +1424,24 @@ type_name_or_error (struct type *type)
 
 /* See gdbtypes.h.  */
 
-struct type *
-lookup_typename (const struct language_defn *language,
-		 const char *name,
-		 const struct block *block, int noerr)
+type *
+lookup_typename (const language_defn *language, const char *name,
+		 const block *block, bool noerr)
 {
-  struct symbol *sym;
-
-  sym = lookup_symbol_in_language (name, block, SEARCH_TYPE_DOMAIN,
-				   language->la_language, NULL).symbol;
-  if (sym != nullptr)
+  if (block_symbol bsym
+	= lookup_symbol_in_language (name, block, SEARCH_TYPE_DOMAIN,
+				     language->la_language, nullptr);
+      bsym.symbol != nullptr)
     {
-      struct type *type = sym->type ();
+      type *type = bsym.symbol->type ();
       /* Ensure the length of TYPE is valid.  */
       check_typedef (type);
       return type;
     }
 
   if (noerr)
-    return NULL;
+    return nullptr;
+
   error (_("No type named %s."), name);
 }
 
@@ -1501,7 +1454,7 @@ lookup_unsigned_typename (const struct language_defn *language,
   uns = "unsigned ";
   uns += name;
 
-  return lookup_typename (language, uns.c_str (), NULL, 0);
+  return lookup_typename (language, uns.c_str (), nullptr, false);
 }
 
 struct type *
@@ -1510,7 +1463,8 @@ lookup_signed_typename (const struct language_defn *language, const char *name)
   /* In C and C++, "char" and "signed char" are distinct types.  */
   if (streq (name, "char"))
     name = "signed char";
-  return lookup_typename (language, name, NULL, 0);
+
+  return lookup_typename (language, name, nullptr, false);
 }
 
 /* Lookup a structure type named "struct NAME",
@@ -2054,11 +2008,13 @@ resolve_dynamic_range (struct type *dyn_range_type,
   gdb_assert (dyn_range_type->code () == TYPE_CODE_RANGE);
   gdb_assert (rank >= 0);
 
+  CORE_ADDR core_rank = rank;
+
   const struct dynamic_prop *prop = &dyn_range_type->bounds ()->low;
   if (resolve_p)
     {
       if (dwarf2_evaluate_property (prop, frame, addr_stack, &value,
-				    { (CORE_ADDR) rank }))
+				    gdb::make_span (&core_rank, 1)))
 	low_bound.set_const_val (value);
       else if (prop->kind () == PROP_UNDEFINED)
 	low_bound.set_undefined ();
@@ -2072,7 +2028,7 @@ resolve_dynamic_range (struct type *dyn_range_type,
   if (resolve_p)
     {
       if (dwarf2_evaluate_property (prop, frame, addr_stack, &value,
-				    { (CORE_ADDR) rank }))
+				    gdb::make_span (&core_rank, 1)))
 	{
 	  high_bound.set_const_val (value);
 
@@ -2091,7 +2047,7 @@ resolve_dynamic_range (struct type *dyn_range_type,
   bool byte_stride_p = dyn_range_type->bounds ()->flag_is_byte_stride;
   prop = &dyn_range_type->bounds ()->stride;
   if (resolve_p && dwarf2_evaluate_property (prop, frame, addr_stack, &value,
-					     { (CORE_ADDR) rank }))
+					     gdb::make_span (&core_rank, 1)))
     {
       stride.set_const_val (value);
 
@@ -2538,7 +2494,7 @@ static void
 compute_variant_fields (struct type *type,
 			struct type *resolved_type,
 			const property_addr_info *addr_stack,
-			const gdb::array_view<variant_part> &parts)
+			const gdb::span<variant_part> &parts)
 {
   /* Assume all fields are included by default.  */
   std::vector<bool> flags (resolved_type->num_fields (), true);
@@ -2659,7 +2615,7 @@ resolve_dynamic_field (struct field &field,
   size_t offset = field.loc_bitpos () / TARGET_CHAR_BIT;
   pinfo.valaddr = addr_stack->valaddr;
   if (!pinfo.valaddr.empty ())
-    pinfo.valaddr = pinfo.valaddr.slice (offset);
+    pinfo.valaddr = pinfo.valaddr.subspan (offset);
   pinfo.addr = addr_stack->addr + offset;
   pinfo.next = addr_stack;
 
@@ -2874,7 +2830,7 @@ resolve_dynamic_type_internal (struct type *type,
 
 struct type *
 resolve_dynamic_type (struct type *type,
-		      gdb::array_view<const gdb_byte> valaddr,
+		      gdb::span<const gdb_byte> valaddr,
 		      CORE_ADDR addr,
 		      const frame_info_ptr *in_frame)
 {
@@ -3892,8 +3848,8 @@ compare_badness (const badness_vector &a, const badness_vector &b)
    has ARGS.size() + 1 entries.  */
 
 badness_vector
-rank_function (gdb::array_view<type *> parms,
-	       gdb::array_view<value *> args,
+rank_function (gdb::span<type *> parms,
+	       gdb::span<value *> args,
 	       bool varargs)
 {
   /* add 1 for the length-match rank.  */
@@ -4760,7 +4716,7 @@ rank_one_type (struct type *parm, struct type *arg, struct value *value)
    situation.  */
 
 static void
-print_args (gdb::array_view<struct field> args, int spaces)
+print_args (gdb::span<struct field> args, int spaces)
 {
   for (auto [i, arg] : gdb::ranges::views::enumerate (args))
     {
@@ -5070,8 +5026,6 @@ recursive_dump_type (struct type *type, int spaces)
 	gdb_printf (" private");
       else if (fld.is_protected ())
 	gdb_printf (" protected");
-      else if (fld.is_ignored ())
-	gdb_printf (" ignored");
 
       gdb_printf ("\n");
       if (fld.type () != NULL)
@@ -5435,9 +5389,11 @@ append_composite_type_field_raw (struct type *t, const char *name,
 {
   struct field *f;
 
-  t->set_num_fields (t->num_fields () + 1);
+  /* Reallocate the array before updating the number of fields, so that
+     fields () never covers more elements than are allocated.  */
   t->set_fields (XRESIZEVEC (struct field, t->fields ().data (),
-			     t->num_fields ()));
+			     t->num_fields () + 1));
+  t->set_num_fields (t->num_fields () + 1);
   f = &t->field (t->num_fields () - 1);
   memset (f, 0, sizeof f[0]);
   f[0].set_type (field);

@@ -307,6 +307,7 @@ _bfd_elf_link_dynobj_internal (struct bfd_link_info *info, bool report)
 {
   struct elf_link_hash_table *htab = elf_hash_table (info);
 
+  BFD_ASSERT (htab->dynobj != NULL);
   if (htab->dynobj == NULL)
     {
       /* We need to find an input file of the same format as the
@@ -2859,6 +2860,8 @@ elf_link_read_relocs_from_section (bfd *abfd,
   const bfd_byte *erelaend;
   Elf_Internal_Rela *irela;
   Elf_Internal_Shdr *symtab_hdr;
+  struct elf_link_hash_entry **sym_hashes;
+  bool hash_check;
   size_t nsyms;
   void *external_relocs = *external_relocs_addr;
 
@@ -2875,6 +2878,8 @@ elf_link_read_relocs_from_section (bfd *abfd,
 
   symtab_hdr = &elf_symtab_hdr (abfd);
   nsyms = NUM_SHDR_ENTRIES (symtab_hdr);
+  sym_hashes = elf_sym_hashes (abfd);
+  hash_check = elf_sym_hashes_valid (abfd);
 
   bed = get_elf_backend_data (abfd);
 
@@ -2902,29 +2907,17 @@ elf_link_read_relocs_from_section (bfd *abfd,
       r_symndx = ELF32_R_SYM (irela->r_info);
       if (bed->s->arch_size == 64)
 	r_symndx >>= 24;
-      if (nsyms > 0)
-	{
-	  if ((size_t) r_symndx >= nsyms)
-	    {
-	      _bfd_error_handler
-		/* xgettext:c-format */
-		(_("%pB: bad reloc symbol index (%#" PRIx64 " >= %#lx)"
-		   " for offset %#" PRIx64 " in section `%pA'"),
-		 abfd, (uint64_t) r_symndx, (unsigned long) nsyms,
-		 (uint64_t) irela->r_offset, sec);
-	      bfd_set_error (bfd_error_bad_value);
-	      return false;
-	    }
-	}
-      else if (r_symndx != STN_UNDEF)
+      if (r_symndx >= nsyms
+	  || (hash_check
+	      && r_symndx >= symtab_hdr->sh_info
+	      && (sym_hashes == NULL
+		  || (!elf_bad_symtab (abfd)
+		      && sym_hashes[r_symndx - symtab_hdr->sh_info] == NULL))))
 	{
 	  _bfd_error_handler
 	    /* xgettext:c-format */
-	    (_("%pB: non-zero symbol index (%#" PRIx64 ")"
-	       " for offset %#" PRIx64 " in section `%pA'"
-	       " when the object file has no symbol table"),
-	     abfd, (uint64_t) r_symndx,
-	     (uint64_t) irela->r_offset, sec);
+	    (_("%pB:(%pA+%#" PRIx64 "): bad reloc symbol index %#" PRIx64),
+	     abfd, sec, (uint64_t) irela->r_offset, (uint64_t) r_symndx);
 	  bfd_set_error (bfd_error_bad_value);
 	  return false;
 	}
@@ -4323,6 +4316,8 @@ _bfd_elf_link_iterate_on_relocs
    bool (*action) (bfd *, struct bfd_link_info *, asection *,
 		   const Elf_Internal_Rela *))
 {
+  bool ok = true;
+
   /* If this object is the same format as the output object, and it is
      not a shared library, then let the backend look through the
      relocs.
@@ -4346,7 +4341,6 @@ _bfd_elf_link_iterate_on_relocs
       for (asection *o = abfd->sections; o != NULL; o = o->next)
 	{
 	  Elf_Internal_Rela *internal_relocs;
-	  bool ok;
 
 	  /* Don't check relocations in excluded sections.  Don't do
 	     anything special with non-loaded, non-alloced sections.
@@ -4365,23 +4359,21 @@ _bfd_elf_link_iterate_on_relocs
 	      || bfd_is_abs_section (o->output_section))
 	    continue;
 
-	  internal_relocs = _bfd_elf_link_info_read_relocs
-	    (abfd, info, o, NULL, NULL,
-	     _bfd_elf_link_keep_memory (info));
+	  internal_relocs
+	    = _bfd_elf_link_info_read_relocs (abfd, info, o, NULL, NULL,
+					      _bfd_elf_link_keep_memory (info));
 	  if (internal_relocs == NULL)
 	    return false;
 
-	  ok = action (abfd, info, o, internal_relocs);
+	  if (!action (abfd, info, o, internal_relocs))
+	    ok = false;
 
 	  if (elf_section_data (o)->relocs != internal_relocs)
 	    free (internal_relocs);
-
-	  if (! ok)
-	    return false;
 	}
     }
 
-  return true;
+  return ok;
 }
 
 /* Check relocations in an ELF object file.  This is called after
@@ -5028,9 +5020,9 @@ elf_link_add_object_symbols (bfd *abfd, struct bfd_link_info *info)
   else
     {
       /* xgettext:c-format */
-      _bfd_error_handler (_("%pB: invalid version offset %lx (max %lx)"),
-			  abfd, (long) extsymoff,
-			  (long) (extversym_end - extversym) / sizeof (* extversym));
+      _bfd_error_handler (_("%pB: invalid version offset %#zx (max %#zx)"),
+			  abfd, extsymoff,
+			  (size_t) (extversym_end - extversym) / sizeof (*extversym));
       bfd_set_error (bfd_error_bad_value);
       goto error_free_vers;
     }
@@ -5093,20 +5085,21 @@ elf_link_add_object_symbols (bfd *abfd, struct bfd_link_info *info)
 	  if (elf_bad_symtab (abfd))
 	    continue;
 
+	  /* Dynamic object relocations are not processed by ld, so
+	     ld won't run into the problem mentioned above.  */
+	  if (dynamic)
+	    continue;
+
 	  /* If we aren't prepared to handle locals within the globals
 	     then we'll likely segfault on a NULL symbol hash if the
 	     symbol is ever referenced in relocations.  */
 	  shindex = elf_elfheader (abfd)->e_shstrndx;
 	  name = bfd_elf_string_from_elf_section (abfd, shindex, hdr->sh_name);
-	  _bfd_error_handler (_("%pB: %s local symbol at index %lu"
-				" (>= sh_info of %lu)"),
-			      abfd, name, (long) (isym - isymbuf + extsymoff),
-			      (long) extsymoff);
+	  _bfd_error_handler (_("%pB: %s local symbol at index %zu"
+				" (>= sh_info of %zu)"),
+			      abfd, name, isym - isymbuf + extsymoff,
+			      extsymoff);
 
-	  /* Dynamic object relocations are not processed by ld, so
-	     ld won't run into the problem mentioned above.  */
-	  if (dynamic)
-	    continue;
 	  bfd_set_error (bfd_error_bad_value);
 	  goto error_free_vers;
 
@@ -5848,9 +5841,9 @@ elf_link_add_object_symbols (bfd *abfd, struct bfd_link_info *info)
 	      || (s->flags & SEC_DEBUGGING) != 0)
 	    continue;
 
-	  internal_relocs = _bfd_elf_link_info_read_relocs
-	    (abfd, info, s, NULL, NULL,
-	     _bfd_elf_link_keep_memory (info));
+	  internal_relocs
+	    = _bfd_elf_link_info_read_relocs (abfd, info, s, NULL, NULL,
+					      _bfd_elf_link_keep_memory (info));
 	  if (internal_relocs == NULL)
 	    goto error_free_vers;
 
@@ -8107,8 +8100,10 @@ bfd_elf_size_dynsym_hash_dynstr (struct bfd_link_info *info)
 	      s->alloced = 1;
 	      /* 1 empty bucket.  */
 	      bfd_put_32 (info->output_bfd, 1, contents);
-	      /* SYMIDX above the special symbol 0.  */
-	      bfd_put_32 (info->output_bfd, 1, contents + 4);
+	      /* SYMINDX is the number of .dynsym symbols which cannot
+		 be looked up using .gnu.hash.  That's all of them in
+		 this case.  */
+	      bfd_put_32 (info->output_bfd, dynsymcount, contents + 4);
 	      /* Just one word for bitmask.  */
 	      bfd_put_32 (info->output_bfd, 1, contents + 8);
 	      /* Only hash fn bloom filter.  */
@@ -8283,8 +8278,11 @@ _bfd_elf_link_hash_newfunc (struct bfd_hash_entry *entry,
       ret->dynindx = -1;
       ret->got = htab->init_got_refcount;
       ret->plt = htab->init_plt_refcount;
-      memset (&ret->size, 0, (sizeof (struct elf_link_hash_entry)
-			      - offsetof (struct elf_link_hash_entry, size)));
+      memset (((char *) ret
+	       + offsetof (struct elf_link_hash_entry, size)),
+	      0,
+	      (sizeof (*ret)
+	       - offsetof (struct elf_link_hash_entry, size)));
       /* Assume that we have been called by a non-ELF symbol reader.
 	 This flag is then reset by the code which reads an ELF input
 	 file.  This ensures that a symbol created by a non-ELF symbol
@@ -9847,20 +9845,28 @@ elf_link_adjust_relocs (bfd *abfd,
       if (*rel_hash == NULL)
 	continue;
 
-      if ((*rel_hash)->indx == -2
-	  && info->gc_sections
-	  && ! info->gc_keep_exported)
+      /* -1, -2 and -3 are reserved by the linker (see elf-bfd.h
+	 struct elf_link_hash_entry).  If indx has these values the
+	 symbol has not been output.  */
+      if ((bfd_vma) ((*rel_hash)->indx + 3) < 3)
 	{
-	  /* PR 21524: Let the user know if a symbol was removed by garbage collection.  */
-	  _bfd_error_handler (_("%pB:%pA: error: relocation references symbol %s which was removed by garbage collection"),
+	  /* PR 21524: Let the user know if a symbol was removed.  */
+	  _bfd_error_handler (_("%pB:%pA: error: relocation symbol %s was removed"),
 			      abfd, sec,
 			      (*rel_hash)->root.root.string);
-	  _bfd_error_handler (_("%pB:%pA: error: try relinking with --gc-keep-exported enabled"),
-			      abfd, sec);
+	  if (info->gc_sections && !info->gc_keep_exported)
+	    _bfd_error_handler (_("hint: try relinking with --gc-keep-exported"));
 	  bfd_set_error (bfd_error_invalid_operation);
 	  return false;
 	}
-      BFD_ASSERT ((*rel_hash)->indx >= 0);
+      else if ((bfd_vma) (*rel_hash)->indx
+	       > (bed->s->arch_size == 32 ? 0xffffff : 0xffffffff))
+	{
+	  _bfd_error_handler (_("error: too many symbols for ELF%d"),
+			      bed->s->arch_size);
+	  bfd_set_error (bfd_error_invalid_operation);
+	  return false;
+	}
 
       (*swap_in) (abfd, erela, irela);
       for (j = 0; j < bed->s->int_rels_per_ext_rel; j++)
@@ -11651,6 +11657,8 @@ elf_link_input_bfd (struct elf_final_link_info *flinfo, bfd *input_bfd)
       else if (ret == 1)
 	*pindex = indx;
     }
+
+  elf_sym_hashes_valid (input_bfd) = true;
 
   if (bed->s->arch_size == 32)
     {
@@ -13975,9 +13983,10 @@ init_reloc_cookie_rels (struct elf_reloc_cookie *cookie,
     }
   else
     {
-      cookie->rels = _bfd_elf_link_info_read_relocs
-	(abfd, info, sec, NULL, NULL,
-	 keep_memory || _bfd_elf_link_keep_memory (info));
+      keep_memory = keep_memory || _bfd_elf_link_keep_memory (info);
+      cookie->rels
+	= _bfd_elf_link_info_read_relocs (abfd, info, sec, NULL, NULL,
+					  keep_memory);
       if (cookie->rels == NULL)
 	return false;
       cookie->rel = cookie->rels;

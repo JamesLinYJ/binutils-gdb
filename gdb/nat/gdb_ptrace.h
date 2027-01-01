@@ -88,11 +88,11 @@
 # ifdef PT_SINGLE1
 #  define PT_STEP	PT_SINGLE1
 # else
-#  define PT_STEP	9	/* Single step the child.   */
+#  define PT_STEP	9	/* Single step the child.  */
 # endif
 #endif
 
-/* Not all systems support attaching and detaching.   */
+/* Not all systems support attaching and detaching.  */
 
 #ifndef PT_ATTACH
 # ifdef PTRACE_ATTACH
@@ -121,21 +121,15 @@
 # endif
 #endif
 
-/* Some systems, at least AIX and HP-UX have a ptrace with five
-   arguments.  Since we never use the fifth argument, define a ptrace
-   macro that calls the real ptrace with the last argument set to
-   zero.  */
+/* AIX has a ptrace with five arguments.  Since we never use the fifth
+   argument, define a ptrace macro that calls ptrace64 with the last
+   argument set to zero.  */
 
 #ifdef PTRACE_TYPE_ARG5
-# ifdef HAVE_PTRACE64
-#  define ptrace(request, pid, addr, data) \
-	  ptrace64 (request, pid, addr, data, 0)
-#  undef PTRACE_TYPE_ARG3
-#  define PTRACE_TYPE_ARG3 long long
-# else
-#  define ptrace(request, pid, addr, data) \
-	  ptrace (request, pid, addr, data, 0)
-# endif
+# define ptrace(request, pid, addr, data) \
+      ptrace64 (request, pid, addr, data, 0)
+# undef PTRACE_TYPE_ARG3
+# define PTRACE_TYPE_ARG3 long long
 #else
 /* Wrapper that avoids adding a pointless cast to all callers.  */
 # define ptrace(request, pid, addr, data) \

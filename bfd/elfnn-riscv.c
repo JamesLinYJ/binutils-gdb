@@ -27,6 +27,7 @@
 #include "libbfd.h"
 #include "bfdlink.h"
 #include "genlink.h"
+#include "hashtab.h"
 #include "elf-bfd.h"
 #include "elfxx-riscv.h"
 #include "elf/riscv.h"
@@ -77,21 +78,27 @@
        && (H)->type == STT_GNU_IFUNC \
        && ((SEC)->flags & SEC_CODE) == 0))
 
-/* True if dynamic relocation should be generated.  */
-#define RISCV_GENERATE_DYNAMIC_RELOC(PCREL, INFO, H, RESOLVED_TO_ZERO) \
-  ((bfd_link_pic (INFO) \
-    && ((H) == NULL \
-	|| (ELF_ST_VISIBILITY ((H)->other) == STV_DEFAULT && !(RESOLVED_TO_ZERO)) \
-	|| (H)->root.type != bfd_link_hash_undefweak) \
-    && (!(PCREL) \
-	|| !SYMBOL_CALLS_LOCAL ((INFO), (H)))) \
-   || (!bfd_link_pic (INFO) \
-       && (H) != NULL \
-       && (H)->dynindx != -1 \
-       && !(H)->non_got_ref \
-       && (((H)->def_dynamic && !(H)->def_regular) \
-	   || (H)->root.type == bfd_link_hash_undefweak \
-	   || (H)->root.type == bfd_link_hash_undefined)))
+/* True if dynamic relocation should be generated when generating a shared
+   library or PIE.  */
+#define RISCV_GENERATE_DYNAMIC_RELOC_FOR_PIC(PCREL, INFO, H, RESOLVED_TO_ZERO) \
+  (bfd_link_pic (INFO) \
+   && ((H) == NULL \
+       || (ELF_ST_VISIBILITY ((H)->other) == STV_DEFAULT && !(RESOLVED_TO_ZERO)) \
+       || (H)->root.type != bfd_link_hash_undefweak) \
+   && (!(PCREL) \
+       || !SYMBOL_CALLS_LOCAL ((INFO), (H))))
+
+/* True if dynamic relocation should be generated when generating an
+   executable.  We may need to keep relocations for symbols satisfied
+   by a dynamic library if we manage to avoid.  */
+#define RISCV_GENERATE_DYNAMIC_RELOC_FOR_EXE(INFO, H) \
+  (!bfd_link_pic (INFO) \
+   && (H) != NULL \
+   && (H)->dynindx != -1 \
+   && !(H)->non_got_ref \
+   && (((H)->def_dynamic && !(H)->def_regular) \
+	 || (H)->root.type == bfd_link_hash_undefweak \
+	 || (H)->root.type == bfd_link_hash_undefined))
 
 /* True if this input relocation should be copied to output.  H->dynindx
    may be -1 if this symbol was marked to become local.  */
@@ -179,6 +186,15 @@ struct _bfd_riscv_elf_obj_tdata
 
   /* All GNU_PROPERTY_RISCV_FEATURE_1_AND properties. */
   uint32_t gnu_and_prop;
+
+  /* GNU_PROPERTY_RISCV_FEATURE_1_AND bits cleared by -z zicfilp=never
+     and -z zicfiss=never.  */
+  uint32_t gnu_and_prop_never;
+
+  /* How to report the inputs without the CFI properties.  */
+  riscv_report_policy zicfilp_unlabeled_report;
+  riscv_report_policy zicfiss_report;
+
   /* PLT type.  */
   riscv_plt_type plt_type;
 };
@@ -200,8 +216,106 @@ elfNN_riscv_mkobject (bfd *abfd)
 				  sizeof (struct _bfd_riscv_elf_obj_tdata));
 }
 
+struct relr_entry
+{
+  asection *sec;
+  bfd_vma off;
+};
+
+typedef struct _riscv_elf_section_data
+{
+  struct bfd_elf_section_data elf;
+
+  /* Handle interactions between DT_RELR and relaxation.  */
+  struct relr_entry *relr;
+} _riscv_elf_section_data;
+
+#define riscv_elf_section_data(sec) \
+  ((_riscv_elf_section_data *) elf_section_data (sec))
+
+/* Allocate target specific section data.  */
+
+static bool
+elfNN_riscv_new_section_hook (bfd *abfd, asection *sec)
+{
+  if (!sec->used_by_bfd)
+    {
+      struct _riscv_elf_section_data *sdata;
+      sdata = bfd_zalloc (abfd, sizeof (*sdata));
+      if (sdata == NULL)
+	return false;
+      sec->used_by_bfd = sdata;
+    }
+  return _bfd_elf_new_section_hook (abfd, sec);
+}
+
 #include "elf/common.h"
 #include "elf/internal.h"
+
+/* The max number of relax passes.  */
+#define RISCV_MAX_RELAX_PASSES 8
+
+struct riscv_relax_pass;
+
+/* Key JVT candidates by relocation symbol, addend and PLT selection.
+   Aliases at the same address remain distinct.  */
+typedef struct
+{
+  bool is_local;
+  bool use_plt;
+  bfd *input_bfd;
+  unsigned long symndx;
+  struct elf_link_hash_entry *h;
+  bfd_signed_vma addend;
+} riscv_jvt_key_t;
+
+/* Per-slot data for JVT entries.  */
+typedef struct
+{
+  bfd_size_type benefit;
+  bfd_size_type first_seen;
+  riscv_jvt_key_t key;
+  const char *name;
+} riscv_jvt_slot_t;
+
+/* Hash table for storing table jump candidate entries.  */
+typedef struct
+{
+  /* Hash tables for cm.jt and cm.jalt.  They record all possible
+     entries and will be ranked to put the most beneficial ones into JVT
+     section.  */
+  htab_t jt_htab;
+  htab_t jalt_htab;
+
+  /* Target-endian contents that will be put into JVT section.  */
+  bfd_byte *jvt_addrs;
+
+  asection *jvt_sec;
+  bfd *jvt_sec_owner;
+
+  /* Number of allocated JVT slots, or -1 if no profitable table exists.  */
+  int end_idx;
+  /* Selection runs once, after every input section has been recorded.  */
+  bool selection_done;
+  /* Instruction bytes that the deferred ordinary relaxations could remove.  */
+  bfd_vma deferred_bytes;
+  bfd_size_type total_benefits;
+  bfd_size_type next_ordinal;
+
+  /* Unified slot array for ranked JVT entries.  */
+  riscv_jvt_slot_t *slots;
+} riscv_jvt_htab_t;
+
+typedef struct
+{
+  unsigned int index;
+
+  riscv_jvt_key_t key;
+
+  bfd_size_type benefit;
+  bfd_size_type first_seen;
+  const char *name;
+} riscv_jvt_htab_entry;
 
 struct riscv_elf_link_hash_table
 {
@@ -230,6 +344,14 @@ struct riscv_elf_link_hash_table
      when it is exp_seg_relro_adjust.  */
   int *data_segment_phase;
 
+  /* The relax passes for this link, indexed by info->relax_pass.  Set by
+     bfd_elfNN_riscv_init_relax_passes.  */
+  const struct riscv_relax_pass *relax_passes[RISCV_MAX_RELAX_PASSES];
+  unsigned int num_relax_passes;
+
+  /* The pass that ran last, or -1.  */
+  int cur_relax_pass;
+
   /* Relocations for variant CC symbols may be present.  */
   int variant_cc;
 
@@ -241,6 +363,22 @@ struct riscv_elf_link_hash_table
   bool (*make_plt_header) (bfd *output_bfd, struct riscv_elf_link_hash_table *htab);
   bool (*make_plt_entry) (bfd *output_bfd, asection *got, bfd_vma got_offset,
 			  asection *plt, bfd_vma plt_offset);
+
+  /* Array of RELATIVE relocs to be emitted in DT_RELR format.  */
+  bfd_size_type relr_alloc;
+  bfd_size_type relr_count;
+  struct relr_entry *relr;
+  /* Sorted output addresses of above RELATIVE relocs.  */
+  bfd_vma *relr_sorted;
+  /* Layout recomputation count.  */
+  bfd_size_type relr_layout_iter;
+  /* The section layouts are updating for relr.  */
+  bool layout_mutating_for_relr;
+
+  riscv_jvt_htab_t *jvt_htab;
+
+  /* Cached result for riscv_use_jvt, scoped to one link.  */
+  int use_jvt;
 };
 
 /* Instruction access functions. */
@@ -266,12 +404,30 @@ static bool
 riscv_make_plt_header (bfd *, struct riscv_elf_link_hash_table *);
 static bool
 riscv_make_plt_entry (bfd *, asection *, bfd_vma, asection *, bfd_vma);
+static void
+riscv_set_jvt_addr (struct bfd_link_info *, unsigned int, bfd_vma);
 
 void
 riscv_elfNN_set_options (struct bfd_link_info *link_info,
 			 struct riscv_elf_params *params)
 {
+  struct _bfd_riscv_elf_obj_tdata *tdata
+    = _bfd_riscv_elf_tdata (link_info->output_bfd);
+
   riscv_elf_hash_table (link_info)->params = params;
+
+  if (params->zicfilp == RISCV_ZICFILP_UNLABELED)
+    tdata->gnu_and_prop |= GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED;
+  else if (params->zicfilp == RISCV_ZICFILP_NEVER)
+    tdata->gnu_and_prop_never |= GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED;
+
+  if (params->zicfiss == RISCV_ZICFISS_ALWAYS)
+    tdata->gnu_and_prop |= GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS;
+  else if (params->zicfiss == RISCV_ZICFISS_NEVER)
+    tdata->gnu_and_prop_never |= GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS;
+
+  tdata->zicfilp_unlabeled_report = params->zicfilp_unlabeled_report;
+  tdata->zicfiss_report = params->zicfiss_report;
 }
 
 static bool
@@ -307,13 +463,21 @@ riscv_is_insn_reloc (const reloc_howto_type *howto)
 	       ? (MINUS_ONE << howto->bitsize) : (bfd_vma)0)) != 0);
 }
 
+/* Return true if the given symbol index is a local symbol.  */
+static inline bool
+riscv_is_local_symbol (Elf_Internal_Shdr *symtab_hdr, unsigned long symndx)
+{
+  /* sh_info is the index of the first non-local symbol.  */
+  return symndx < symtab_hdr->sh_info;
+}
+
 /* PLT/GOT stuff.  */
 #define PLT_HEADER_INSNS 8
 #define PLT_ENTRY_INSNS 4
 #define PLT_HEADER_SIZE (PLT_HEADER_INSNS * 4)
 #define PLT_ENTRY_SIZE (PLT_ENTRY_INSNS * 4)
 
-#define PLT_ZICFILP_UNLABELED_HEADER_INSNS 12
+#define PLT_ZICFILP_UNLABELED_HEADER_INSNS 8
 #define PLT_ZICFILP_UNLABELED_ENTRY_INSNS 4
 #define PLT_ZICFILP_UNLABELED_HEADER_SIZE (PLT_ZICFILP_UNLABELED_HEADER_INSNS * 4)
 #define PLT_ZICFILP_UNLABELED_ENTRY_SIZE (PLT_ZICFILP_UNLABELED_ENTRY_INSNS * 4)
@@ -411,19 +575,16 @@ static bool
 riscv_make_plt_zicfilp_unlabeled_header (bfd *output_bfd,
 					 struct riscv_elf_link_hash_table *htab)
 {
-  /*
-      lpad   0  # disable label checking
-      auipc  t2, %hi(.got.plt)          # Rewrite this to using
-      sub    t1, t1, t3                 # shifted .got.plt offset + hdr size + 16
-      l[w|d] t3, %lo(1b)(t2)            # _dl_runtime_resolve
-      addi   t1, t1, -(hdr size + 12)   # shifted .got.plt offset
-      addi   t0, t2, %pcrel_lo(1b)      # &.got.plt
-      srli   t1, t1, log2(16/PTRSIZE)   # .got.plt offset
-      l[w|d] t0, PTRSIZE(t0)            # link map
-      jr     t3
-      nop
-      nop
-      nop  */
+  /* The PLT entries jump here through t2, which needs no landing pad.
+
+    1:  auipc  t3, %pcrel_hi(.got.plt)
+	sub    t1, t1, t2               # shifted .got.plt offset + hdr size + 16
+	l[w|d] t2, %pcrel_lo(1b)(t3)    # _dl_runtime_resolve
+	addi   t1, t1, -(hdr size + 16) # shifted .got.plt offset
+	addi   t0, t3, %pcrel_lo(1b)    # &.got.plt
+	srli   t1, t1, log2(16/PTRSIZE) # .got.plt offset
+	l[w|d] t0, PTRSIZE(t0)          # link map
+	jr     t2  */
 
   /* RVE has no t3 register, so this won't work, and is not supported.  */
   if (elf_elfheader (output_bfd)->e_flags & EF_RISCV_RVE)
@@ -439,25 +600,21 @@ riscv_make_plt_zicfilp_unlabeled_header (bfd *output_bfd,
   asection *splt = htab->elf.splt;
   bfd_vma plt_header_addr = sec_addr (splt);
 
-  bfd_vma auipc_addr = plt_header_addr + 4;
-  /* Add INSN_BYTES to skip the lpad instruction.  */
-  bfd_vma gotplt_offset_high = RISCV_PCREL_HIGH_PART (gotplt_addr, auipc_addr);
-  bfd_vma gotplt_offset_low = RISCV_PCREL_LOW_PART (gotplt_addr, auipc_addr);
+  bfd_vma gotplt_offset_high = RISCV_PCREL_HIGH_PART (gotplt_addr,
+						     plt_header_addr);
+  bfd_vma gotplt_offset_low = RISCV_PCREL_LOW_PART (gotplt_addr,
+						   plt_header_addr);
 
   uint32_t header[PLT_ZICFILP_UNLABELED_HEADER_INSNS];
-  header[0] = RISCV_UTYPE (LPAD, X_ZERO, 0);
-  header[1] = RISCV_UTYPE (AUIPC, X_T2, gotplt_offset_high);
-  header[2] = RISCV_RTYPE (SUB, X_T1, X_T1, X_T3);
-  header[3] = RISCV_ITYPE (LREG, X_T3, X_T2, gotplt_offset_low);
-  header[4] = RISCV_ITYPE (ADDI, X_T1, X_T1,
+  header[0] = RISCV_UTYPE (AUIPC, X_T3, gotplt_offset_high);
+  header[1] = RISCV_RTYPE (SUB, X_T1, X_T1, X_T2);
+  header[2] = RISCV_ITYPE (LREG, X_T2, X_T3, gotplt_offset_low);
+  header[3] = RISCV_ITYPE (ADDI, X_T1, X_T1,
 			   (uint32_t) -(PLT_ZICFILP_UNLABELED_HEADER_SIZE + 16));
-  header[5] = RISCV_ITYPE (ADDI, X_T0, X_T2, gotplt_offset_low);
-  header[6] = RISCV_ITYPE (SRLI, X_T1, X_T1, 4 - RISCV_ELF_LOG_WORD_BYTES);
-  header[7] = RISCV_ITYPE (LREG, X_T0, X_T0, RISCV_ELF_WORD_BYTES);
-  header[8] = RISCV_ITYPE (JALR, 0, X_T3, 0);
-  header[9] = RISCV_NOP;
-  header[10] = RISCV_NOP;
-  header[11] = RISCV_NOP;
+  header[4] = RISCV_ITYPE (ADDI, X_T0, X_T3, gotplt_offset_low);
+  header[5] = RISCV_ITYPE (SRLI, X_T1, X_T1, 4 - RISCV_ELF_LOG_WORD_BYTES);
+  header[6] = RISCV_ITYPE (LREG, X_T0, X_T0, RISCV_ELF_WORD_BYTES);
+  header[7] = RISCV_ITYPE (JALR, 0, X_T2, 0);
 
   for (int i = 0; i < PLT_ZICFILP_UNLABELED_HEADER_INSNS; i++)
     bfd_putl32 (header[i], splt->contents + 4 * i);
@@ -505,11 +662,11 @@ riscv_make_plt_zicfilp_unlabeled_entry (bfd *output_bfd, asection *got,
 					bfd_vma plt_offset)
 {
   /*    lpad    0
-    1:  auipc   t3, %pcrel_hi(function@.got.plt)
-	l[w|d]  t3, %pcrel_lo(1b)(t3)
-	jalr    t1, t3 */
+    1:  auipc   t2, %pcrel_hi(function@.got.plt)
+	l[w|d]  t2, %pcrel_lo(1b)(t2)
+	jalr    t1, t2 */
 
-  /* RVE has no t3 register, so this won't work, and is not supported.  */
+  /* RVE PLT generation is not supported, see the PLT header.  */
   if (elf_elfheader (output_bfd)->e_flags & EF_RISCV_RVE)
     {
       _bfd_error_handler (_("%pB: warning: RVE PLT generation not supported"),
@@ -522,15 +679,26 @@ riscv_make_plt_zicfilp_unlabeled_entry (bfd *output_bfd, asection *got,
   bfd_vma auipc_addr = plt_entry_addr + 4;
   uint32_t entry[PLT_ZICFILP_UNLABELED_ENTRY_INSNS];
   entry[0] = RISCV_UTYPE (LPAD, X_ZERO, 0);
-  entry[1] = RISCV_UTYPE (AUIPC, X_T3, RISCV_PCREL_HIGH_PART (got_entry_addr, auipc_addr));
-  entry[2] = RISCV_ITYPE (LREG,  X_T3, X_T3, RISCV_PCREL_LOW_PART (got_entry_addr, auipc_addr));
-  entry[3] = RISCV_ITYPE (JALR, X_T1, X_T3, 0);
+  entry[1] = RISCV_UTYPE (AUIPC, X_T2, RISCV_PCREL_HIGH_PART (got_entry_addr, auipc_addr));
+  entry[2] = RISCV_ITYPE (LREG,  X_T2, X_T2, RISCV_PCREL_LOW_PART (got_entry_addr, auipc_addr));
+  entry[3] = RISCV_ITYPE (JALR, X_T1, X_T2, 0);
 
   bfd_byte *loc = plt->contents + plt_offset;
   for (int i = 0; i < PLT_ZICFILP_UNLABELED_ENTRY_INSNS; i++)
     bfd_putl32 (entry[i], loc + 4 * i);
 
   return true;
+}
+
+static inline bool
+riscv_is_special_symbol_name (bfd *abfd, const char *name)
+{
+  /* PR27584, local and empty symbols.  Since they are usually
+     generated for pcrel relocations.  */
+  return (!strcmp (name, "")
+	  || _bfd_elf_is_local_label_name (abfd, name)
+	  /* PR27916, mapping symbols.  */
+	  || riscv_elf_is_mapping_symbols (name));
 }
 
 /* Create an entry in an RISC-V ELF linker hash table.  */
@@ -561,6 +729,211 @@ link_hash_newfunc (struct bfd_hash_entry *entry,
     }
 
   return entry;
+}
+
+static struct elf_link_hash_entry *
+riscv_jvt_global_hash_entry (bfd *abfd, unsigned long symndx)
+{
+  Elf_Internal_Shdr *symtab_hdr = &elf_symtab_hdr (abfd);
+  struct elf_link_hash_entry *h;
+
+  if (symndx < symtab_hdr->sh_info)
+    return NULL;
+
+  h = elf_sym_hashes (abfd)[symndx - symtab_hdr->sh_info];
+  if (h == NULL)
+    return NULL;
+
+  while (h->root.type == bfd_link_hash_indirect
+	 || h->root.type == bfd_link_hash_warning)
+    h = (struct elf_link_hash_entry *) h->root.u.i.link;
+
+  return h;
+}
+
+static bool
+riscv_jvt_init_key (struct bfd_link_info *info, bfd *abfd,
+		    const Elf_Internal_Rela *rel, riscv_jvt_key_t *key,
+		    const char **name)
+{
+  Elf_Internal_Shdr *symtab_hdr = &elf_symtab_hdr (abfd);
+  unsigned long symndx = ELFNN_R_SYM (rel->r_info);
+
+  memset (key, 0, sizeof (*key));
+  key->input_bfd = abfd;
+  key->symndx = symndx;
+  key->addend = rel->r_addend;
+
+  if (riscv_is_local_symbol (symtab_hdr, symndx))
+    {
+      Elf_Internal_Sym *sym;
+
+      if (symtab_hdr->contents == NULL)
+	return false;
+
+      sym = (Elf_Internal_Sym *) symtab_hdr->contents + symndx;
+      *name = bfd_elf_sym_name (abfd, symtab_hdr, sym, NULL);
+      key->is_local = true;
+    }
+  else
+    {
+      struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+      struct elf_link_hash_entry *h = riscv_jvt_global_hash_entry (abfd,
+								   symndx);
+
+      if (h == NULL || h->type == STT_GNU_IFUNC)
+	return false;
+
+      key->h = h;
+      key->use_plt = htab->elf.splt != NULL && h->plt.offset != MINUS_ONE;
+      *name = h->root.root.string;
+    }
+
+  return *name != NULL && !riscv_is_special_symbol_name (abfd, *name);
+}
+
+static hashval_t
+riscv_jvt_key_hash (const riscv_jvt_key_t *key)
+{
+  hashval_t h;
+  bfd_vma addend = (bfd_vma) key->addend;
+
+  if (key->is_local)
+    {
+      unsigned int id = key->input_bfd->id;
+      unsigned int symndx = key->symndx;
+
+      h = (id + symndx) * (id + symndx + 1) / 2 + id;
+    }
+  else
+    h = htab_hash_pointer (key->h);
+
+  h ^= (hashval_t) addend;
+  h ^= (hashval_t) (addend >> 32);
+  if (key->use_plt)
+    h ^= 0x9e3779b9;
+  return h;
+}
+
+static hashval_t
+riscv_jvt_htab_hash (const void *entry)
+{
+  const riscv_jvt_htab_entry *e = entry;
+  return riscv_jvt_key_hash (&e->key);
+}
+
+static bool
+riscv_jvt_key_eq (const riscv_jvt_key_t *key1, const riscv_jvt_key_t *key2)
+{
+  if (key1->is_local != key2->is_local
+      || key1->use_plt != key2->use_plt
+      || key1->addend != key2->addend)
+    return false;
+
+  if (key1->is_local)
+    return (key1->input_bfd->id == key2->input_bfd->id
+	    && key1->symndx == key2->symndx);
+
+  return key1->h == key2->h;
+}
+
+static int
+riscv_jvt_htab_entry_eq (const void *entry1, const void *entry2)
+{
+  const riscv_jvt_htab_entry *e1 = entry1, *e2 = entry2;
+  return riscv_jvt_key_eq (&e1->key, &e2->key);
+}
+
+static bool
+riscv_init_jvt_htab (riscv_jvt_htab_t *htab)
+{
+  htab->slots = bfd_zmalloc (sizeof (riscv_jvt_slot_t) * ZCMT_TOTAL_ENTRIES);
+  htab->jvt_addrs = bfd_zmalloc (RISCV_ELF_WORD_BYTES * ZCMT_TOTAL_ENTRIES);
+  if (htab->slots == NULL || htab->jvt_addrs == NULL)
+    return false;
+  htab->end_idx = 0;
+  htab->total_benefits = 0;
+  htab->next_ordinal = 0;
+
+  htab->jt_htab = htab_create (ZCMT_JT_NUM_ENTRIES, riscv_jvt_htab_hash,
+			       riscv_jvt_htab_entry_eq, free);
+  if (htab->jt_htab == NULL)
+    return false;
+
+  htab->jalt_htab = htab_create (ZCMT_JALT_NUM_ENTRIES, riscv_jvt_htab_hash,
+				 riscv_jvt_htab_entry_eq, free);
+  return htab->jalt_htab != NULL;
+}
+
+static void
+riscv_free_jvt_htab (riscv_jvt_htab_t *htab)
+{
+  free (htab->slots);
+  free (htab->jvt_addrs);
+  if (htab->jt_htab)
+    htab_delete (htab->jt_htab);
+  if (htab->jalt_htab)
+    htab_delete (htab->jalt_htab);
+}
+
+static bool
+riscv_ensure_jvt_htab (struct riscv_elf_link_hash_table *htab)
+{
+  if (htab->jvt_htab != NULL)
+    return true;
+
+  htab->jvt_htab = (riscv_jvt_htab_t *) bfd_zmalloc (sizeof (*htab->jvt_htab));
+  if (htab->jvt_htab == NULL)
+    return false;
+
+  if (!riscv_init_jvt_htab (htab->jvt_htab))
+    {
+      riscv_free_jvt_htab (htab->jvt_htab);
+      free (htab->jvt_htab);
+      htab->jvt_htab = NULL;
+      return false;
+    }
+
+  return true;
+}
+
+/* Update table jump hash entry.  */
+
+static bool
+riscv_update_jvt_entry (riscv_jvt_htab_t *jvt_htab, htab_t htab,
+			const riscv_jvt_key_t *key,
+			bfd_size_type benefit, const char *name)
+{
+  riscv_jvt_htab_entry search = {.index = 0,
+				 .key = *key,
+				 .benefit = 0,
+				 .first_seen = 0,
+				 .name = NULL};
+
+  riscv_jvt_htab_entry *entry = htab_find (htab, &search);
+
+  if (entry == NULL)
+    {
+      riscv_jvt_htab_entry **slot
+	= (riscv_jvt_htab_entry **) htab_find_slot (htab, &search, INSERT);
+
+      BFD_ASSERT (*slot == NULL);
+
+      *slot
+	= (riscv_jvt_htab_entry *) bfd_zmalloc (sizeof (riscv_jvt_htab_entry));
+
+      if (*slot == NULL)
+	return false;
+
+      (*slot)->key = *key;
+      (*slot)->benefit = benefit;
+      (*slot)->first_seen = jvt_htab->next_ordinal++;
+      (*slot)->name = name;
+    }
+  else
+    entry->benefit += benefit;
+
+  return true;
 }
 
 /* Compute a hash of a local hash entry.  We use elf_link_hash_entry
@@ -627,6 +1000,8 @@ riscv_elf_get_local_sym_hash (struct riscv_elf_link_hash_table *htab,
   return &ret->elf;
 }
 
+static void riscv_finish_relax_pass (struct riscv_elf_link_hash_table *);
+
 /* Destroy a RISC-V elf linker hash table.  */
 
 static void
@@ -635,10 +1010,19 @@ riscv_elf_link_hash_table_free (bfd *obfd)
   struct riscv_elf_link_hash_table *ret
     = (struct riscv_elf_link_hash_table *) obfd->link.hash;
 
+  /* The last pass never sees a pass after it.  */
+  riscv_finish_relax_pass (ret);
+
   if (ret->loc_hash_table)
     htab_delete (ret->loc_hash_table);
   if (ret->loc_hash_memory)
     objalloc_free ((struct objalloc *) ret->loc_hash_memory);
+
+  if (ret->jvt_htab)
+    {
+      riscv_free_jvt_htab (ret->jvt_htab);
+      free (ret->jvt_htab);
+    }
 
   _bfd_elf_link_hash_table_free (obfd);
 }
@@ -696,6 +1080,8 @@ riscv_elf_link_hash_table_create (bfd *abfd)
 
   ret->max_alignment = (bfd_vma) -1;
   ret->max_alignment_for_gp = (bfd_vma) -1;
+  ret->cur_relax_pass = -1;
+  ret->use_jvt = -1;
 
   setup_plt_values (abfd, ret, PLT_NORMAL);
 
@@ -848,13 +1234,41 @@ riscv_elf_copy_indirect_symbol (struct bfd_link_info *info,
   _bfd_elf_link_hash_copy_indirect (info, dir, ind);
 }
 
+static char
+riscv_elf_tls_type_from_hi_reloc (struct bfd_link_info *info,
+				  unsigned int r_type,
+				  struct elf_link_hash_entry *h)
+{
+  bool local_exec = SYMBOL_REFERENCES_LOCAL (info, h);
+  switch (r_type)
+    {
+      case R_RISCV_TLS_GD_HI20:
+	return GOT_TLS_GD;
+      case R_RISCV_TLS_GOT_HI20:
+	return GOT_TLS_IE;
+      case R_RISCV_TLSDESC_HI20:
+	/* In an executable the sequence always becomes IE or LE, either
+	   by relaxation or by a rewrite in place.  */
+	if (!bfd_link_executable (info))
+	  return GOT_TLSDESC;
+	else
+	  return local_exec ? GOT_TLS_LE : GOT_TLS_IE;
+      case R_RISCV_TPREL_HI20:
+	return GOT_TLS_LE;
+      default:
+	abort ();
+    }
+}
+
 static bool
-riscv_elf_record_tls_type (bfd *abfd, struct elf_link_hash_entry *h,
+riscv_elf_record_tls_type (bfd *abfd, struct bfd_link_info *info,
+			   struct elf_link_hash_entry *h,
 			   unsigned long symndx, char tls_type)
 {
   char *new_tls_type = &_bfd_riscv_elf_tls_type (abfd, h, symndx);
 
   *new_tls_type |= tls_type;
+
   if ((*new_tls_type & GOT_NORMAL) && (*new_tls_type & ~GOT_NORMAL))
     {
       (*_bfd_error_handler)
@@ -862,6 +1276,10 @@ riscv_elf_record_tls_type (bfd *abfd, struct elf_link_hash_entry *h,
 	 abfd, h ? h->root.root.string : "<local>");
       return false;
     }
+
+  if ((*new_tls_type & GOT_TLS_IE) && bfd_link_dll (info))
+    info->flags |= DF_STATIC_TLS;
+
   return true;
 }
 
@@ -915,6 +1333,203 @@ bad_static_reloc (bfd *abfd, unsigned r_type, struct elf_link_hash_entry *h)
   return false;
 }
 
+static bool
+riscv_use_jvt (struct bfd_link_info *info)
+{
+  unsigned xlen = ARCH_SIZE;
+  riscv_subset_list_t subsets;
+  struct riscv_elf_link_hash_table *htab;
+
+  htab = riscv_elf_hash_table (info);
+  if (htab->use_jvt >= 0)
+    return htab->use_jvt;
+
+  /* Only generate table jumps for explicitly enabled non-PIC executables.  */
+  if (htab->params == NULL || !htab->params->relax_zcmt
+      || info->disable_target_specific_optimizations >= 1
+      || bfd_link_pic (info)
+      || !bfd_link_executable (info))
+    {
+      htab->use_jvt = 0;
+      return htab->use_jvt;
+    }
+
+  bfd *obfd = info->output_bfd;
+  obj_attribute *out_attr = elf_known_obj_attributes_proc (obfd);
+
+  subsets.head = NULL;
+  subsets.tail = NULL;
+  subsets.arch_str = NULL;
+
+  riscv_parse_subset_t riscv_rps_ld_out
+    = {&subsets, _bfd_error_handler, &xlen, NULL, false};
+
+  if (out_attr[Tag_RISCV_arch].s == NULL
+      || !riscv_parse_subset (&riscv_rps_ld_out, out_attr[Tag_RISCV_arch].s))
+    {
+      htab->use_jvt = 0;
+      riscv_release_subset_list (&subsets);
+      return htab->use_jvt;
+    }
+
+  /* Mirror the ISA and psABI constraints: Zcmt depends on Zca and Zicsr,
+     and its encodings overlap with Zcd compressed floating-point encodings.  */
+  htab->use_jvt = (riscv_subset_supports (&riscv_rps_ld_out, "zcmt")
+		   && riscv_subset_supports (&riscv_rps_ld_out, "zca")
+		   && riscv_subset_supports (&riscv_rps_ld_out, "zicsr")
+		   && !riscv_subset_supports (&riscv_rps_ld_out, "zcd"));
+  riscv_release_subset_list (&subsets);
+
+  return htab->use_jvt;
+}
+
+static bool
+riscv_elf_create_jvt_section (bfd *abfd, struct bfd_link_info *info)
+{
+  asection *sec;
+  struct riscv_elf_link_hash_table *htab;
+
+  /* Skip if no Zcmt.  */
+  if (!riscv_use_jvt (info))
+    return true;
+
+  htab = riscv_elf_hash_table (info);
+  if (!riscv_ensure_jvt_htab (htab))
+    return false;
+  sec = bfd_get_linker_section (abfd, TABLE_JUMP_SEC_NAME);
+
+  if (sec != NULL)
+    return true;
+
+  if (htab->jvt_htab->jvt_sec == NULL)
+    {
+      sec = bfd_make_section_anyway_with_flags (
+	abfd, TABLE_JUMP_SEC_NAME,
+	(SEC_ALLOC | SEC_LOAD | SEC_READONLY | SEC_HAS_CONTENTS | SEC_IN_MEMORY
+	 | SEC_KEEP | SEC_CODE));
+
+      /* Create only a zero-sized placeholder before relaxation.  The Zcmt
+	 planning pass sets the final alignment and size if a profitable
+	 table is chosen, so links that opt in but select no JVT do not reserve
+	 a full table or perturb layout.  */
+      if (sec == NULL || !bfd_set_section_alignment (sec, 0)
+	  || !bfd_set_section_size (sec, 0))
+	return false;
+
+      htab->jvt_htab->jvt_sec = sec;
+      htab->jvt_htab->jvt_sec_owner = abfd;
+    }
+
+  return true;
+}
+
+static bool
+riscv_reject_local_jvt_base_symbol (bfd *abfd)
+{
+  Elf_Internal_Shdr *symtab_hdr = &elf_symtab_hdr (abfd);
+  Elf_Internal_Sym *isymbuf;
+  unsigned long symndx;
+
+  if (symtab_hdr->sh_info == 0)
+    return true;
+
+  if (symtab_hdr->contents == NULL
+      && !(symtab_hdr->contents = (unsigned char *) bfd_elf_get_elf_syms
+	   (abfd, symtab_hdr, symtab_hdr->sh_info, 0, NULL, NULL, NULL)))
+    return false;
+
+  isymbuf = (Elf_Internal_Sym *) symtab_hdr->contents;
+  for (symndx = 0; symndx < symtab_hdr->sh_info; symndx++)
+    {
+      const char *name = bfd_elf_sym_name (abfd, symtab_hdr,
+					   isymbuf + symndx, NULL);
+
+      if (name != NULL && strcmp (name, RISCV_TABLE_JUMP_BASE_SYMBOL) == 0)
+	{
+	  _bfd_error_handler
+	    (_("%pB: %s is reserved for Zcmt table-jump relaxation"),
+	     abfd, RISCV_TABLE_JUMP_BASE_SYMBOL);
+	  bfd_set_error (bfd_error_bad_value);
+	  return false;
+	}
+    }
+
+  return true;
+}
+
+static bool
+riscv_define_jvt_base_symbol (bfd *abfd, struct bfd_link_info *info)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  riscv_jvt_htab_t *jvt_htab = htab->jvt_htab;
+  struct elf_link_hash_entry *h;
+  struct bfd_link_hash_entry *bh = NULL;
+  const struct elf_backend_data *bed = get_elf_backend_data (abfd);
+  bfd *ibfd;
+
+  if (jvt_htab == NULL || jvt_htab->jvt_sec == NULL
+      || jvt_htab->jvt_sec->size == 0)
+    return true;
+
+  /* SUBALIGN can override the input's requested alignment.  Do not
+     emit table jumps to a table the architectural base cannot name.  */
+  if ((sec_addr (jvt_htab->jvt_sec) & 63) != 0)
+    {
+      _bfd_error_handler
+	(_("%pB: Zcmt jump table is not 64-byte aligned"), abfd);
+      bfd_set_error (bfd_error_bad_value);
+      return false;
+    }
+
+  if (jvt_htab->jvt_sec->contents == NULL)
+    {
+      jvt_htab->jvt_sec->contents
+	= (bfd_byte *) bfd_zalloc (jvt_htab->jvt_sec->owner,
+				   jvt_htab->jvt_sec->size);
+      jvt_htab->jvt_sec->alloced = 1;
+      if (jvt_htab->jvt_sec->contents == NULL)
+	return false;
+    }
+
+  h = elf_link_hash_lookup (elf_hash_table (info),
+			    RISCV_TABLE_JUMP_BASE_SYMBOL,
+			    false, false, true);
+  /* Code may reference __jvt_base$ to initialize the JVT CSR before
+     executing cm.jt/cm.jalt.  That is not a user definition; resolve
+     undefined references by defining the linker-owned symbol below, but
+     still reject any user-provided definition of the reserved name.  */
+  if (h != NULL
+      && h->root.type != bfd_link_hash_new
+      && h->root.type != bfd_link_hash_undefined
+      && h->root.type != bfd_link_hash_undefweak)
+    {
+      _bfd_error_handler
+	(_("%pB: %s is reserved for Zcmt table-jump relaxation"),
+	 abfd, RISCV_TABLE_JUMP_BASE_SYMBOL);
+      bfd_set_error (bfd_error_bad_value);
+      return false;
+    }
+
+  for (ibfd = info->input_bfds; ibfd != NULL; ibfd = ibfd->link.next)
+    if (!riscv_reject_local_jvt_base_symbol (ibfd))
+      return false;
+
+  if (!_bfd_generic_link_add_one_symbol (info, abfd,
+					 RISCV_TABLE_JUMP_BASE_SYMBOL,
+					 BSF_GLOBAL, jvt_htab->jvt_sec,
+					 0, NULL, true, bed->collect, &bh))
+    return false;
+
+  h = (struct elf_link_hash_entry *) bh;
+  h->root.linker_def = 1;
+  h->def_regular = 1;
+  h->type = STT_NOTYPE;
+  if (ELF_ST_VISIBILITY (h->other) != STV_INTERNAL)
+    h->other = ((h->other & ~ELF_ST_VISIBILITY (-1)) | STV_HIDDEN);
+  bed->elf_backend_hide_symbol (info, h, true);
+  return true;
+}
+
 /* Look through the relocs for a section during the first phase, and
    allocate space in the global offset table or procedure linkage
    table.  */
@@ -945,27 +1560,20 @@ riscv_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
       unsigned int r_type;
       unsigned int r_symndx;
       struct elf_link_hash_entry *h;
+      const Elf_Internal_Sym *isym = NULL;
       bool is_abs_symbol = false;
 
       r_symndx = ELFNN_R_SYM (rel->r_info);
       r_type = ELFNN_R_TYPE (rel->r_info);
 
-      if (r_symndx >= NUM_SHDR_ENTRIES (symtab_hdr))
-	{
-	  (*_bfd_error_handler) (_("%pB: bad symbol index: %d"),
-				 abfd, r_symndx);
-	  return false;
-	}
-
       if (r_symndx < symtab_hdr->sh_info)
 	{
 	  /* A local symbol.  */
-	  Elf_Internal_Sym *isym = bfd_sym_from_r_symndx (&htab->elf.sym_cache,
-							  abfd, r_symndx);
+	  isym = bfd_sym_from_r_symndx (&htab->elf.sym_cache, abfd, r_symndx);
 	  if (isym == NULL)
 	    return false;
 
-	  is_abs_symbol = isym->st_shndx == SHN_ABS ? true : false;
+	  is_abs_symbol = isym->st_shndx == SHN_ABS;
 
 	  /* Check relocation against local STT_GNU_IFUNC symbol.  */
 	  if (ELF_ST_TYPE (isym->st_info) == STT_GNU_IFUNC)
@@ -993,7 +1601,7 @@ riscv_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 		 || h->root.type == bfd_link_hash_warning)
 	    h = (struct elf_link_hash_entry *) h->root.u.i.link;
 
-	  is_abs_symbol = bfd_is_abs_symbol (&h->root) ? true : false;
+	  is_abs_symbol = bfd_is_abs_symbol (&h->root);
 	}
 
       if (h != NULL)
@@ -1024,31 +1632,34 @@ riscv_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 
       switch (r_type)
 	{
-	case R_RISCV_TLS_GD_HI20:
-	  if (!riscv_elf_record_got_reference (abfd, info, h, r_symndx)
-	      || !riscv_elf_record_tls_type (abfd, h, r_symndx, GOT_TLS_GD))
-	    return false;
-	  break;
+	  case R_RISCV_TLS_GD_HI20:
+	  case R_RISCV_TLS_GOT_HI20:
+	  case R_RISCV_TLSDESC_HI20:
+	  case R_RISCV_TPREL_HI20:
+	    {
+	      char tls_type = riscv_elf_tls_type_from_hi_reloc (info, r_type, h);
 
-	case R_RISCV_TLS_GOT_HI20:
-	  if (bfd_link_dll (info))
-	    info->flags |= DF_STATIC_TLS;
-	  if (!riscv_elf_record_got_reference (abfd, info, h, r_symndx)
-	      || !riscv_elf_record_tls_type (abfd, h, r_symndx, GOT_TLS_IE))
-	    return false;
-	  break;
+	      /* Local exec is only allowed for executables.  */
+	      if (tls_type == GOT_TLS_LE && !bfd_link_executable (info))
+		return bad_static_reloc (abfd, r_type, h);
+
+	      if (tls_type != GOT_TLS_LE
+		  && !riscv_elf_record_got_reference (abfd, info, h, r_symndx))
+		return false;
+	      if ((tls_type != GOT_TLS_LE || h != NULL)
+		  && !riscv_elf_record_tls_type (abfd, info, h, r_symndx,
+						 tls_type))
+		return false;
+	      break;
+	    }
 
 	case R_RISCV_GOT_HI20:
 	  if (!riscv_elf_record_got_reference (abfd, info, h, r_symndx)
-	      || !riscv_elf_record_tls_type (abfd, h, r_symndx, GOT_NORMAL))
+	      || !riscv_elf_record_tls_type (abfd, info, h, r_symndx,
+					     GOT_NORMAL))
 	    return false;
 	  break;
 
-	case R_RISCV_TLSDESC_HI20:
-	  if (!riscv_elf_record_got_reference (abfd, info, h, r_symndx)
-	      || !riscv_elf_record_tls_type (abfd, h, r_symndx, GOT_TLSDESC))
-	    return false;
-	  break;
 
 	case R_RISCV_CALL:
 	case R_RISCV_CALL_PLT:
@@ -1132,14 +1743,6 @@ riscv_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 	    break;
 	  goto static_reloc;
 
-	case R_RISCV_TPREL_HI20:
-	  /* This is not allowed in the pic, but okay in pie.  */
-	  if (!bfd_link_executable (info))
-	    return bad_static_reloc (abfd, r_type, h);
-	  if (h != NULL)
-	    riscv_elf_record_tls_type (abfd, h, r_symndx, GOT_TLS_LE);
-	  break;
-
 	case R_RISCV_HI20:
 	  if (bfd_link_pic (info))
 	    return bad_static_reloc (abfd, r_type, h);
@@ -1215,18 +1818,9 @@ riscv_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 		head = &h->dyn_relocs;
 	      else
 		{
-		  /* Track dynamic relocs needed for local syms too.
-		     We really need local syms available to do this
-		     easily.  Oh well.  */
-
+		  /* Track dynamic relocs needed for local syms too.  */
 		  asection *s;
 		  void *vpp;
-		  Elf_Internal_Sym *isym;
-
-		  isym = bfd_sym_from_r_symndx (&htab->elf.sym_cache,
-						abfd, r_symndx);
-		  if (isym == NULL)
-		    return false;
 
 		  s = bfd_section_from_elf_index (abfd, isym->st_shndx);
 		  if (s == NULL)
@@ -1261,6 +1855,9 @@ riscv_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 	  break;
 	}
     }
+
+  if (!riscv_elf_create_jvt_section (abfd, info))
+    return false;
 
   return true;
 }
@@ -1688,6 +2285,369 @@ allocate_local_ifunc_dynrelocs (void **slot, void *inf)
   return allocate_ifunc_dynrelocs (h, inf);
 }
 
+/* Record a relative relocation that will be emitted packed (DT_RELR).
+   Called after relocation sections are sized, so undo the size accounting
+   for this relocation.  */
+
+static bool
+record_relr (struct riscv_elf_link_hash_table *htab, asection *sec,
+	     bfd_vma off, asection *sreloc)
+{
+  struct relr_entry **sec_relr = &riscv_elf_section_data (sec)->relr;
+
+  /* Undo the relocation section size accounting.  */
+  BFD_ASSERT (sreloc->size >= sizeof (ElfNN_External_Rela));
+  sreloc->size -= sizeof (ElfNN_External_Rela);
+
+  /* The packing format uses the last bit of the address so that
+     must be aligned.  We don't pack relocations that may not be
+     aligned even though the final output address could end up
+     aligned, to avoid complex sizing logic for a rare case.  */
+  BFD_ASSERT (off % 2 == 0 && sec->alignment_power > 0);
+  if (htab->relr_count >= htab->relr_alloc)
+    {
+      if (htab->relr_alloc == 0)
+	htab->relr_alloc = 4096;
+      else
+	htab->relr_alloc *= 2;
+      htab->relr = bfd_realloc (htab->relr,
+				htab->relr_alloc * sizeof (*htab->relr));
+      if (htab->relr == NULL)
+	return false;
+    }
+
+  htab->relr[htab->relr_count].sec = sec;
+  htab->relr[htab->relr_count].off = off;
+  if (*sec_relr == NULL)
+    *sec_relr = &htab->relr[htab->relr_count];
+  htab->relr_count++;
+  return true;
+}
+
+/* Follow allocate_dynrelocs, but only record relative relocations against the
+   GOT and undo their previous size accounting.  */
+
+static bool
+record_relr_dyn_got_relocs (struct elf_link_hash_entry *h, void *inf)
+{
+  if (h->root.type == bfd_link_hash_indirect)
+    return true;
+  if (h->type == STT_GNU_IFUNC && h->def_regular)
+    return true;
+  if (h->got.offset == (bfd_vma) -1)
+    return true;
+  if (riscv_elf_hash_entry (h)->tls_type
+      & (GOT_TLS_GD | GOT_TLS_IE | GOT_TLSDESC))
+    return true;
+
+  struct bfd_link_info *info = (struct bfd_link_info *) inf;
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+
+  /* Need to make sure gp is output as a dynamic symbol for pde?  */
+
+  if (bfd_link_pic (info) && !UNDEFWEAK_NO_DYNAMIC_RELOC (info, h))
+    {
+      /* Check got relocs in riscv_elf_relocate_section.  */
+      bool relative_reloc = SYMBOL_REFERENCES_LOCAL (info, h)
+			    && !bfd_is_abs_symbol (&h->root);
+      if (relative_reloc)
+	if (!record_relr (htab, htab->elf.sgot, h->got.offset,
+			  htab->elf.srelgot))
+	  return false;
+    }
+  return true;
+}
+
+/* Record packed relative relocs against the GOT for local symbols.
+   Undo the size accounting of riscv_elf_late_size_sections.  */
+
+static bool
+record_relr_local_got_relocs (bfd *input_bfd, struct bfd_link_info *info)
+{
+  bfd_signed_vma *local_got_refcounts = elf_local_got_refcounts (input_bfd);
+  bfd_vma *local_got_offsets = elf_local_got_offsets (input_bfd);
+  char *local_tls_type = _bfd_riscv_elf_local_got_tls_type (input_bfd);
+
+  if (!bfd_link_pic (info)
+      || !local_got_refcounts
+      || !local_got_offsets
+      || !local_tls_type)
+    return true;
+
+  Elf_Internal_Shdr *symtab_hdr = &elf_symtab_hdr (input_bfd);
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  for (unsigned int i = 0; i < symtab_hdr->sh_info; i++)
+    {
+      if (local_got_refcounts[i] <= 0)
+	continue;
+      if ((local_tls_type[i] & GOT_NORMAL) == 0)
+	continue;
+
+      bfd_vma off = local_got_offsets[i];
+
+      /* FIXME: If the local symbol is in SHN_ABS then emitting
+	 a relative relocation is not correct, but it seems to
+	 be wrong in riscv_elf_relocate_section too.  */
+      if (!record_relr (htab, htab->elf.sgot, off, htab->elf.srelgot))
+	return false;
+    }
+  return true;
+}
+
+/* Follows the logic of riscv_elf_relocate_section to decide which
+   relocations will become relative and possible to pack.  Ignore
+   relocations against the GOT, those are handled separately per-symbol.
+   Undo the size accounting of the packed relocations and record them
+   so the relr section can be sized later.  */
+
+static bool
+record_relr_non_got_relocs (bfd *input_bfd, struct bfd_link_info *info,
+			    asection *sec)
+{
+  if (sec->reloc_count == 0)
+    return true;
+  if ((sec->flags & (SEC_RELOC | SEC_ALLOC | SEC_DEBUGGING))
+      != (SEC_RELOC | SEC_ALLOC))
+    return true;
+  if (sec->alignment_power == 0)
+    return true;
+  if (discarded_section (sec))
+    return true;
+  asection *sreloc = elf_section_data (sec)->sreloc;
+  if (sreloc == NULL)
+    return true;
+
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  Elf_Internal_Shdr *symtab_hdr = &elf_symtab_hdr (input_bfd);
+  struct elf_link_hash_entry **sym_hashes = elf_sym_hashes (input_bfd);
+  const Elf_Internal_Rela *relocs
+    = _bfd_elf_link_info_read_relocs (input_bfd, info, sec, NULL, NULL,
+				      info->keep_memory);
+  BFD_ASSERT (relocs != NULL);
+
+  const Elf_Internal_Rela *rel = relocs;
+  const Elf_Internal_Rela *rel_end = relocs + sec->reloc_count;
+  for (; rel < rel_end; rel++)
+    {
+      unsigned int r_symndx = ELFNN_R_SYM (rel->r_info);
+      unsigned int r_type = ELFNN_R_TYPE (rel->r_info);
+
+      /* Handle relocs that can become R_RISCV_RELATIVE,
+	 but not ones against the GOT as those are handled
+	 separately per-symbol.  */
+      if (r_type != R_RISCV_32 && r_type != R_RISCV_64)
+	continue;
+      /* Can only pack relocation against an aligned address.  */
+      if (rel->r_offset % 2 != 0)
+	continue;
+
+      struct elf_link_hash_entry *h = NULL;
+      asection *def_sec = NULL;
+      bool resolved_to_zero = false;
+      if (r_symndx < symtab_hdr->sh_info)
+	{
+	  /* A local symbol.  */
+	  Elf_Internal_Sym *isym;
+	  isym = bfd_sym_from_r_symndx (&htab->elf.sym_cache,
+					input_bfd, r_symndx);
+	  BFD_ASSERT (isym != NULL);
+
+	  if (ELF_ST_TYPE (isym->st_info) == STT_GNU_IFUNC)
+	    continue;
+
+	  def_sec = bfd_section_from_elf_index (input_bfd, isym->st_shndx);
+	}
+      else
+	{
+	  h = sym_hashes[r_symndx - symtab_hdr->sh_info];
+	  while (h->root.type == bfd_link_hash_indirect
+		 || h->root.type == bfd_link_hash_warning)
+	    h = (struct elf_link_hash_entry *) h->root.u.i.link;
+
+	  /* Filter out symbols that cannot have a relative reloc.  */
+	  if (h->dyn_relocs == NULL)
+	    continue;
+	  if (bfd_is_abs_symbol (&h->root))
+	    continue;
+	  if (h->type == STT_GNU_IFUNC)
+	    continue;
+
+	  if (h->root.type == bfd_link_hash_defined
+	      || h->root.type == bfd_link_hash_defweak)
+	    def_sec = h->root.u.def.section;
+
+	  resolved_to_zero = UNDEFWEAK_NO_DYNAMIC_RELOC (info, h);
+	}
+
+      if (def_sec != NULL && discarded_section (def_sec))
+	continue;
+
+      /* Same logic as in riscv_elf_relocate_section, for R_RISCV_32/64.
+	 Except conditionals trimmed that cannot result a reltive reloc.  */
+      reloc_howto_type *howto = riscv_elf_rtype_to_howto (input_bfd, r_type);
+      if (RISCV_GENERATE_DYNAMIC_RELOC_FOR_PIC (howto->pc_relative, info, h,
+						resolved_to_zero))
+	{
+	  if (RISCV_COPY_INPUT_RELOC (info, h))
+	    continue;
+
+	  if (!record_relr (htab, sec, rel->r_offset, sreloc))
+	    return false;
+	}
+    }
+  return true;
+}
+
+static int
+cmp_relr_addr (const void *p, const void *q)
+{
+  const bfd_vma *a = p;
+  const bfd_vma *b = q;
+  return *a < *b ? -1 : *a > *b ? 1 : 0;
+}
+
+/* Produce a malloc'd sorted array of reloc addresses in htab->relr_sorted.
+   Returns false on allocation failure.  */
+
+static bool
+sort_relr (struct bfd_link_info *info,
+	   struct riscv_elf_link_hash_table *htab)
+{
+  if (htab->relr_count == 0)
+    return true;
+
+  bfd_vma *addr = htab->relr_sorted;
+  if (addr == NULL)
+    {
+      addr = bfd_malloc (htab->relr_count * sizeof (*addr));
+      if (addr == NULL)
+	return false;
+      htab->relr_sorted = addr;
+    }
+
+  for (bfd_size_type i = 0; i < htab->relr_count; i++)
+    {
+      bfd_vma off = _bfd_elf_section_offset (info->output_bfd, info,
+					     htab->relr[i].sec,
+					     htab->relr[i].off);
+      addr[i] = htab->relr[i].sec->output_section->vma
+		+ htab->relr[i].sec->output_offset
+		+ off;
+    }
+  qsort (addr, htab->relr_count, sizeof (*addr), cmp_relr_addr);
+  return true;
+}
+
+/* Size of a relr entry and a relocated location.  */
+#define RELR_SZ (ARCH_SIZE / 8)
+/* Number of consecutive locations a relr bitmap entry references.  */
+#define RELR_N (ARCH_SIZE - 1)
+
+/* Size .relr.dyn whenever the layout changes, the number of packed
+   relocs are unchanged but the packed representation can.  */
+
+static bool
+riscv_elf_size_relative_relocs (struct bfd_link_info *info,
+				bool *need_layout)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  asection *srelrdyn = htab->elf.srelrdyn;
+  *need_layout = false;
+
+  if (!sort_relr (info, htab))
+    return false;
+  bfd_vma *addr = htab->relr_sorted;
+
+  BFD_ASSERT (srelrdyn != NULL);
+  bfd_size_type oldsize = srelrdyn->size;
+  srelrdyn->size = 0;
+  for (bfd_size_type i = 0; i < htab->relr_count; )
+    {
+      bfd_vma base = addr[i];
+      i++;
+      srelrdyn->size += RELR_SZ;
+      base += RELR_SZ;
+      for (;;)
+	{
+	  bfd_size_type start_i = i;
+	  while (i < htab->relr_count
+		 && addr[i] - base < RELR_N * RELR_SZ
+		 && (addr[i] - base) % RELR_SZ == 0)
+	    i++;
+	  if (i == start_i)
+	    break;
+	  srelrdyn->size += RELR_SZ;
+	  base += RELR_N * RELR_SZ;
+	}
+    }
+  if (srelrdyn->size != oldsize)
+    {
+      *need_layout = true;
+      /* Stop after a few iterations in case the layout does not converge,
+	 we can do this when the size would shrink.  */
+      if (htab->relr_layout_iter++ > 5 && srelrdyn->size < oldsize)
+	{
+	  srelrdyn->size = oldsize;
+	  *need_layout = false;
+	}
+    }
+  htab->layout_mutating_for_relr = *need_layout;
+  return true;
+}
+
+/* Emit the .relr.dyn section after it is sized and the layout is fixed.  */
+
+static bool
+riscv_elf_finish_relative_relocs (struct bfd_link_info *info)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  asection *srelrdyn = htab->elf.srelrdyn;
+  bfd *dynobj = htab->elf.dynobj;
+
+  if (srelrdyn == NULL || srelrdyn->size == 0)
+    return true;
+  srelrdyn->contents = bfd_alloc (dynobj, srelrdyn->size);
+  if (srelrdyn->contents == NULL)
+    return false;
+  srelrdyn->alloced = 1;
+  bfd_vma *addr = htab->relr_sorted;
+  bfd_byte *loc = srelrdyn->contents;
+  for (bfd_size_type i = 0; i < htab->relr_count; )
+    {
+      bfd_vma base = addr[i];
+      i++;
+      bfd_put_NN (dynobj, base, loc);
+      loc += RELR_SZ;
+      base += RELR_SZ;
+      for (;;)
+	{
+	  bfd_vma bits = 0;
+	  while (i < htab->relr_count)
+	    {
+	      bfd_vma delta = addr[i] - base;
+	      if (delta >= RELR_N * RELR_SZ || delta % RELR_SZ != 0)
+		break;
+	      bits |= (bfd_vma) 1 << (delta / RELR_SZ);
+	      i++;
+	    }
+	  if (bits == 0)
+	    break;
+	  bfd_put_NN (dynobj, (bits << 1) | 1, loc);
+	  loc += RELR_SZ;
+	  base += RELR_N * RELR_SZ;
+	}
+    }
+  free (addr);
+  htab->relr_sorted = NULL;
+  /* Pad any excess with 1's, a do-nothing encoding.  */
+  while (loc < srelrdyn->contents + srelrdyn->size)
+    {
+      bfd_put_NN (dynobj, 1, loc);
+      loc += RELR_SZ;
+    }
+  return true;
+}
+
 static bool
 riscv_elf_late_size_sections (struct bfd_link_info *info)
 {
@@ -1837,6 +2797,27 @@ riscv_elf_late_size_sections (struct bfd_link_info *info)
 	htab->elf.sgotplt->size = 0;
     }
 
+  /* Record the relative relocations that will be packed and undo the
+     size allocation for them in .rela.*. The size of .relr.dyn will be
+     computed later iteratively since it depends on the final layout.  */
+  if (info->enable_dt_relr && !bfd_link_relocatable (info))
+    {
+      elf_link_hash_traverse (&htab->elf, record_relr_dyn_got_relocs, info);
+
+      for (ibfd = info->input_bfds; ibfd != NULL; ibfd = ibfd->link.next)
+	{
+	  if (!is_riscv_elf (ibfd))
+	    continue;
+
+	  for (s = ibfd->sections; s != NULL; s = s->next)
+	    if (!record_relr_non_got_relocs (ibfd, info, s))
+	      return false;
+
+	  if (!record_relr_local_got_relocs (ibfd, info))
+	    return false;
+	}
+    }
+
   /* The check_relocs and adjust_dynamic_symbol entry points have
      determined the sizes of the various dynamic sections.  Allocate
      memory for them.  */
@@ -1865,6 +2846,15 @@ riscv_elf_late_size_sections (struct bfd_link_info *info)
 		 to copy relocs into the output file.  */
 	      s->reloc_count = 0;
 	    }
+	}
+      else if (s == htab->elf.srelrdyn)
+	{
+	  /* Remove .relr.dyn based on relr_count, not size, since
+	     it is not sized yet.  */
+	  if (htab->relr_count == 0)
+	    s->flags |= SEC_EXCLUDE;
+	  /* Allocate contents later.  */
+	  continue;
 	}
       else
 	{
@@ -1989,6 +2979,8 @@ perform_relocation (const reloc_howto_type *howto,
     case R_RISCV_TLS_GOT_HI20:
     case R_RISCV_TLS_GD_HI20:
     case R_RISCV_TLSDESC_HI20:
+    case R_RISCV_TLSDESC_LE_HI:
+    case R_RISCV_TLSDESC_IE_HI:
       if (ARCH_SIZE > 32 && !VALID_UTYPE_IMM (RISCV_CONST_HIGH_PART (value)))
 	return bfd_reloc_overflow;
       value = ENCODE_UTYPE_IMM (RISCV_CONST_HIGH_PART (value));
@@ -2001,6 +2993,8 @@ perform_relocation (const reloc_howto_type *howto,
     case R_RISCV_PCREL_LO12_I:
     case R_RISCV_TLSDESC_LOAD_LO12:
     case R_RISCV_TLSDESC_ADD_LO12:
+    case R_RISCV_TLSDESC_LE_LO:
+    case R_RISCV_TLSDESC_IE_LO:
       value = ENCODE_ITYPE_IMM (value);
       break;
 
@@ -2090,9 +3084,9 @@ perform_relocation (const reloc_howto_type *howto,
 	if (new_len > len)
 	  {
 	    _bfd_error_handler
-	      (_("final size of uleb128 value at offset 0x%lx in %pA from "
-		 "%pB exceeds available space"),
-	       (long) rel->r_offset, input_section, input_bfd);
+	      (_("%pB(%pA+%#" PRIx64 "): error: final size of uleb128 value"
+		 " exceeds available space"),
+	       input_bfd, input_section, (uint64_t) rel->r_offset);
 	    return bfd_reloc_dangerous;
 	  }
 	else
@@ -2165,6 +3159,9 @@ typedef struct
   int type;
   /* True if changed to R_RISCV_HI20.  */
   bool absolute;
+  /* For a TLSDESC sequence rewritten to IE in place, the PC of the new
+     auipc, or 0 if not known yet.  */
+  bfd_vma tlsdesc_auipc;
 } riscv_pcrel_hi_reloc;
 
 typedef struct riscv_pcrel_lo_reloc
@@ -2195,6 +3192,9 @@ typedef struct
   htab_t hi_relocs;
   /* Linked list for riscv_pcrel_lo_reloc.  */
   riscv_pcrel_lo_reloc *lo_relocs;
+  /* Linked list of the lo relocs of TLSDESC sequences that are rewritten
+     in place.  */
+  riscv_pcrel_lo_reloc *tlsdesc_lo_relocs;
 } riscv_pcrel_relocs;
 
 static hashval_t
@@ -2215,22 +3215,28 @@ static bool
 riscv_init_pcrel_relocs (riscv_pcrel_relocs *p)
 {
   p->lo_relocs = NULL;
+  p->tlsdesc_lo_relocs = NULL;
   p->hi_relocs = htab_create (1024, riscv_pcrel_reloc_hash,
 			      riscv_pcrel_reloc_eq, free);
   return p->hi_relocs != NULL;
 }
 
 static void
-riscv_free_pcrel_relocs (riscv_pcrel_relocs *p)
+riscv_free_lo_relocs (riscv_pcrel_lo_reloc *cur)
 {
-  riscv_pcrel_lo_reloc *cur = p->lo_relocs;
-
   while (cur != NULL)
     {
       riscv_pcrel_lo_reloc *next = cur->next;
       free (cur);
       cur = next;
     }
+}
+
+static void
+riscv_free_pcrel_relocs (riscv_pcrel_relocs *p)
+{
+  riscv_free_lo_relocs (p->lo_relocs);
+  riscv_free_lo_relocs (p->tlsdesc_lo_relocs);
 
   htab_delete (p->hi_relocs);
 }
@@ -2286,7 +3292,7 @@ riscv_record_pcrel_hi_reloc (riscv_pcrel_relocs *p,
 			     bool absolute)
 {
   bfd_vma offset = absolute ? value : value - addr;
-  riscv_pcrel_hi_reloc entry = {addr, offset, type, absolute};
+  riscv_pcrel_hi_reloc entry = {addr, offset, type, absolute, 0};
   riscv_pcrel_hi_reloc **slot =
     (riscv_pcrel_hi_reloc **) htab_find_slot (p->hi_relocs, &entry, INSERT);
 
@@ -2317,6 +3323,123 @@ riscv_record_pcrel_lo_reloc (riscv_pcrel_relocs *p,
   return true;
 }
 
+/* Record a lo reloc of a TLSDESC sequence that is rewritten in place.
+   ADDR is the PC of its %tlsdesc_hi.  */
+
+static bool
+riscv_record_tlsdesc_lo_reloc (riscv_pcrel_relocs *p,
+			       bfd_vma addr,
+			       Elf_Internal_Rela *reloc,
+			       asection *input_section,
+			       struct bfd_link_info *info,
+			       bfd_byte *contents)
+{
+  riscv_pcrel_lo_reloc *entry;
+  entry = (riscv_pcrel_lo_reloc *) bfd_malloc (sizeof (riscv_pcrel_lo_reloc));
+  if (entry == NULL)
+    return false;
+  *entry = (riscv_pcrel_lo_reloc) {addr, reloc, input_section, info,
+				   NULL, contents, p->tlsdesc_lo_relocs};
+  p->tlsdesc_lo_relocs = entry;
+  return true;
+}
+
+/* Rewrite the TLSDESC sequences that were not relaxed.  In an executable
+   check_relocs always picks IE or LE for them, so turn
+
+     auipc tX, %tlsdesc_hi(sym)		nop
+     l[dw] tY, %tlsdesc_load_lo(.L)(tX)	nop
+     addi  a0, tX, %tlsdesc_add_lo(.L)	auipc a0, <hi>    / lui  a0, <hi>
+     jalr  t0, tY, %tlsdesc_call(.L)	l[dw] a0, <lo>(a0) / addi a0, a0, <lo>
+
+   for IE / LE, without changing the code size.  The %tlsdesc_hi was
+   recorded with the address of the IE GOT entry, or the TP offset.  The
+   IE auipc is at the %tlsdesc_add_lo, so do those first: the
+   %tlsdesc_call needs its PC.  */
+
+static bool
+riscv_resolve_tlsdesc_lo_relocs (riscv_pcrel_relocs *p)
+{
+  for (int pass = 0; pass < 2; pass++)
+    for (riscv_pcrel_lo_reloc *r = p->tlsdesc_lo_relocs; r != NULL;
+	 r = r->next)
+      {
+	bfd *input_bfd = r->input_section->owner;
+	int type = ELFNN_R_TYPE (r->reloc->r_info);
+	bfd_vma pc = sec_addr (r->input_section) + r->reloc->r_offset;
+	const char *msg = NULL;
+	bfd_vma insn = 0, value;
+	bool le;
+
+	if ((type == R_RISCV_TLSDESC_CALL) != (pass == 1))
+	  continue;
+
+	riscv_pcrel_hi_reloc search = {r->address, 0, 0, 0, 0};
+	riscv_pcrel_hi_reloc *entry = htab_find (p->hi_relocs, &search);
+	if (entry == NULL
+	    || (entry->type != R_RISCV_TLSDESC_IE_HI
+		&& entry->type != R_RISCV_TLSDESC_LE_HI))
+	  msg = _("%tlsdesc_lo missing matching %tlsdesc_hi");
+	else
+	  {
+	    le = entry->type == R_RISCV_TLSDESC_LE_HI;
+	    switch (type)
+	      {
+	      case R_RISCV_TLSDESC_LOAD_LO12:
+		insn = RISCV_NOP;
+		break;
+
+	      case R_RISCV_TLSDESC_ADD_LO12:
+		value = entry->value;
+		if (!le)
+		  {
+		    entry->tlsdesc_auipc = pc;
+		    value -= pc;
+		  }
+		if (ARCH_SIZE > 32
+		    && !VALID_UTYPE_IMM (RISCV_CONST_HIGH_PART (value)))
+		  {
+		    msg = _("%tlsdesc_hi overflow when rewritten in place");
+		    break;
+		  }
+		insn = ((le ? MATCH_LUI : MATCH_AUIPC) | (X_A0 << OP_SH_RD)
+			| ENCODE_UTYPE_IMM (RISCV_CONST_HIGH_PART (value)));
+		break;
+
+	      case R_RISCV_TLSDESC_CALL:
+		value = entry->value;
+		if (!le)
+		  {
+		    if (entry->tlsdesc_auipc == 0)
+		      {
+			msg = _("%tlsdesc_call missing matching "
+				"%tlsdesc_add_lo");
+			break;
+		      }
+		    value -= entry->tlsdesc_auipc;
+		  }
+		insn = ((le ? MATCH_ADDI : MATCH_LREG) | (X_A0 << OP_SH_RD)
+			| (X_A0 << OP_SH_RS1) | ENCODE_ITYPE_IMM (value));
+		break;
+
+	      default:
+		abort ();
+	      }
+	  }
+
+	if (msg != NULL)
+	  {
+	    r->info->callbacks->reloc_dangerous
+	      (r->info, msg, input_bfd, r->input_section, r->reloc->r_offset);
+	    return true;
+	  }
+
+	bfd_putl32 (insn, r->contents + r->reloc->r_offset);
+      }
+
+  return true;
+}
+
 static bool
 riscv_resolve_pcrel_lo_relocs (riscv_pcrel_relocs *p)
 {
@@ -2326,7 +3449,7 @@ riscv_resolve_pcrel_lo_relocs (riscv_pcrel_relocs *p)
     {
       bfd *input_bfd = r->input_section->owner;
 
-      riscv_pcrel_hi_reloc search = {r->address, 0, 0, 0};
+      riscv_pcrel_hi_reloc search = {r->address, 0, 0, 0, 0};
       riscv_pcrel_hi_reloc *entry = htab_find (p->hi_relocs, &search);
       /* There may be a risk if the %pcrel_lo with addend refers to
 	 an IFUNC symbol.  The %pcrel_hi has been relocated to plt,
@@ -2444,7 +3567,7 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
     {
       unsigned long r_symndx;
       struct elf_link_hash_entry *h;
-      Elf_Internal_Sym *sym;
+      const Elf_Internal_Sym *sym;
       asection *sec;
       bfd_vma relocation;
       bfd_reloc_status_type r = bfd_reloc_ok;
@@ -2453,7 +3576,13 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
       bool unresolved_reloc, is_ie = false, is_desc = false;
       bfd_vma pc = sec_addr (input_section) + rel->r_offset;
       int r_type = ELFNN_R_TYPE (rel->r_info), tls_type;
-      reloc_howto_type *howto = riscv_elf_rtype_to_howto (input_bfd, r_type);
+      /* TABLE_JUMP is a linker marker, not an ELF relocation with a howto.
+	 Use the zero-width NONE howto for discarded-section handling; the
+	 dedicated case below fills the table and consumes the marker.  */
+      reloc_howto_type *howto
+	= riscv_elf_rtype_to_howto (input_bfd,
+				  r_type == R_RISCV_TABLE_JUMP
+				    ? R_RISCV_NONE : r_type);
       const char *msg = NULL;
       bool resolved_to_zero;
       bool via_plt = false;
@@ -2481,11 +3610,19 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 	    {
 	      h = riscv_elf_get_local_sym_hash (htab, input_bfd, rel, false);
 	      if (h == NULL)
-		abort ();
-
-	      /* Set STT_GNU_IFUNC symbol value.  */
-	      h->root.u.def.value = sym->st_value;
-	      h->root.u.def.section = sec;
+		{
+		  /* Only a non-alloc section, which the relocation scan
+		     skips, refers to the symbol.  Relocate it as against
+		     STT_FUNC.  */
+		  if ((input_section->flags & SEC_ALLOC) != 0)
+		    abort ();
+		}
+	      else
+		{
+		  /* Set STT_GNU_IFUNC symbol value.  */
+		  h->root.u.def.value = sym->st_value;
+		  h->root.u.def.section = sec;
+		}
 	    }
 	}
       else
@@ -2526,18 +3663,9 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 
 	  if ((input_section->flags & SEC_ALLOC) == 0)
 	    {
-	      /* If this is a SHT_NOTE section without SHF_ALLOC, treat
-		 STT_GNU_IFUNC symbol as STT_FUNC.  */
-	      if (elf_section_type (input_section) == SHT_NOTE)
-		goto skip_ifunc;
-
-	      /* Dynamic relocs are not propagated for SEC_DEBUGGING
-		 sections because such sections are not SEC_ALLOC and
-		 thus ld.so will not process them.  */
-	      if ((input_section->flags & SEC_DEBUGGING) != 0)
-		continue;
-
-	      abort ();
+	      /* A non-alloc section is not loaded, so relocate a
+		 reference from it as against STT_FUNC.  */
+	      goto skip_ifunc;
 	    }
 	  else if (h->plt.offset == (bfd_vma) -1
 		   /* The following relocation may not need the .plt entries
@@ -2773,7 +3901,6 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 	case R_RISCV_NONE:
 	case R_RISCV_RELAX:
 	case R_RISCV_TPREL_ADD:
-	case R_RISCV_TLSDESC_CALL:
 	case R_RISCV_COPY:
 	case R_RISCV_JUMP_SLOT:
 	case R_RISCV_RELATIVE:
@@ -2918,7 +4045,7 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 	  /* We need to generate a R_RISCV_RELATIVE relocation later in the
 	     riscv_elf_finish_dynamic_symbol if h->dynindx != -1;  Otherwise,
 	     generate a R_RISCV_RELATIVE relocation here now.  */
-	  if (relative_got)
+	  if (relative_got && !info->enable_dt_relr)
 	    {
 	      asection *s = htab->elf.srelgot;
 	      BFD_ASSERT (s != NULL);
@@ -2985,6 +4112,24 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 	    relocation = old_value - relocation;
 	  }
 	  break;
+
+	case R_RISCV_TABLE_JUMP:
+	  {
+	    bfd_vma insn = bfd_getl16 (contents + rel->r_offset);
+	    unsigned int tbl_index = EXTRACT_ZCMT_INDEX (insn);
+
+	    if (via_plt)
+	      {
+		relocation = sec_addr (htab->elf.splt) + h->plt.offset;
+		unresolved_reloc = false;
+	      }
+
+	    if (!riscv_ensure_jvt_htab (htab))
+	      return false;
+	    riscv_set_jvt_addr (info, tbl_index, relocation + rel->r_addend);
+	    rel->r_info = ELFNN_R_INFO (0, R_RISCV_NONE);
+	    continue;
+	  }
 
 	case R_RISCV_CALL:
 	case R_RISCV_CALL_PLT:
@@ -3065,6 +4210,32 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 	    r = bfd_reloc_overflow;
 	  break;
 
+	case R_RISCV_TLSDESC_IE_LO:
+	  {
+	    bfd_vma insn = MATCH_LREG | (X_A0 << OP_SH_RD) | (X_A0 << OP_SH_RS1);
+	    bfd_putl32 (insn, contents + rel->r_offset);
+	    if (riscv_record_pcrel_lo_reloc (&pcrel_relocs, relocation, rel,
+					     input_section, info, howto,
+					     contents))
+	      continue;
+	    r = bfd_reloc_overflow;
+	    break;
+	  }
+	case R_RISCV_TLSDESC_LE_HI:
+	  {
+	    bfd_vma insn = MATCH_LUI | (X_A0 << OP_SH_RD);
+	    relocation = tpoff (info, relocation);
+	    bfd_putl32 (insn, contents + rel->r_offset);
+	    break;
+	  }
+	case R_RISCV_TLSDESC_LE_LO:
+	  {
+	    bfd_vma insn = MATCH_ADDI | (X_A0 << OP_SH_RD) | (X_A0 << OP_SH_RS1);
+	    relocation = tpoff (info, relocation);
+	    bfd_putl32 (insn, contents + rel->r_offset);
+	    break;
+	  }
+
 	case R_RISCV_GPREL_I:
 	case R_RISCV_GPREL_S:
 	  {
@@ -3131,12 +4302,26 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 
 	case R_RISCV_TLSDESC_LOAD_LO12:
 	case R_RISCV_TLSDESC_ADD_LO12:
+	case R_RISCV_TLSDESC_CALL:
 	  if (rel->r_addend)
 	    {
 	      msg = _("%tlsdesc_lo with addend");
 	      r = bfd_reloc_dangerous;
 	      break;
 	    }
+
+	  if (bfd_link_executable (info))
+	    {
+	      if (riscv_record_tlsdesc_lo_reloc (&pcrel_relocs, relocation, rel,
+						 input_section, info,
+						 contents))
+		continue;
+	      r = bfd_reloc_overflow;
+	      break;
+	    }
+
+	  if (r_type == R_RISCV_TLSDESC_CALL)
+	    continue;
 
 	  if (riscv_record_pcrel_lo_reloc (&pcrel_relocs, relocation, rel,
 					   input_section, info, howto,
@@ -3155,8 +4340,9 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 	  if ((input_section->flags & SEC_ALLOC) == 0)
 	    break;
 
-	  if (RISCV_GENERATE_DYNAMIC_RELOC (howto->pc_relative, info, h,
-					    resolved_to_zero))
+	  if (RISCV_GENERATE_DYNAMIC_RELOC_FOR_PIC (howto->pc_relative, info,
+						    h, resolved_to_zero)
+	      || RISCV_GENERATE_DYNAMIC_RELOC_FOR_EXE (info, h))
 	    {
 	      Elf_Internal_Rela outrel;
 	      asection *sreloc;
@@ -3196,6 +4382,14 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 		  outrel.r_info = ELFNN_R_INFO (h->dynindx, r_type);
 		  outrel.r_addend = rel->r_addend;
 		}
+	      else if (info->enable_dt_relr
+		       && input_section->alignment_power != 0
+		       && rel->r_offset % 2 == 0)
+		{
+		  /* Don't emit a relative relocation that is packed, only
+		     apply the addend.  */
+		  goto do_relocation;
+		}
 	      else
 		{
 		  /* This symbol is local, or marked to become local.  */
@@ -3211,8 +4405,32 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 	  break;
 
 	case R_RISCV_TLSDESC_HI20:
-	  is_desc = true;
-	  goto tls;
+	  if (!bfd_link_executable (info))
+	    {
+	      is_desc = true;
+	      goto tls;
+	    }
+	  /* Not relaxed, so rewrite it in place to IE or LE, as
+	     check_relocs picked.  See riscv_resolve_tlsdesc_lo_relocs.  */
+	  bfd_putl32 (RISCV_NOP, contents + rel->r_offset);
+	  if (!SYMBOL_REFERENCES_LOCAL (info, h))
+	    {
+	      is_ie = true;
+	      goto tls;
+	    }
+	  if (!riscv_record_pcrel_hi_reloc (&pcrel_relocs, pc,
+					    tpoff (info, relocation)
+					    + rel->r_addend,
+					    R_RISCV_TLSDESC_LE_HI, true))
+	    {
+	      r = bfd_reloc_overflow;
+	      break;
+	    }
+	  continue;
+
+	case R_RISCV_TLSDESC_IE_HI:
+	  bfd_putl32 (MATCH_AUIPC | (X_A0 << OP_SH_RD), contents + rel->r_offset);
+	  /* Fall through.  */
 
 	case R_RISCV_TLS_GOT_HI20:
 	  is_ie = true;
@@ -3350,11 +4568,21 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
 	    relocation += ie_off;
 	  else if (is_desc)
 	    relocation += desc_off;
+	  unresolved_reloc = false;
+	  if (r_type == R_RISCV_TLSDESC_HI20 && is_ie)
+	    {
+	      /* Rewritten in place to IE; the auipc moves to the
+		 %tlsdesc_add_lo, so record the GOT address itself.  */
+	      if (riscv_record_pcrel_hi_reloc (&pcrel_relocs, pc, relocation,
+					       R_RISCV_TLSDESC_IE_HI, true))
+		continue;
+	      r = bfd_reloc_overflow;
+	      break;
+	    }
 	  if (!riscv_record_pcrel_hi_reloc (&pcrel_relocs, pc,
 					    relocation, r_type,
 					    false))
 	    r = bfd_reloc_overflow;
-	  unresolved_reloc = false;
 	  break;
 
 	default:
@@ -3436,7 +4664,8 @@ riscv_elf_relocate_section (struct bfd_link_info *info,
       goto out;
     }
 
-  ret = riscv_resolve_pcrel_lo_relocs (&pcrel_relocs);
+  ret = (riscv_resolve_tlsdesc_lo_relocs (&pcrel_relocs)
+	 && riscv_resolve_pcrel_lo_relocs (&pcrel_relocs));
  out:
   riscv_free_pcrel_relocs (&pcrel_relocs);
   return ret;
@@ -3645,6 +4874,11 @@ riscv_elf_finish_dynamic_symbol (struct bfd_link_info *info,
 	     of a version file.  The entry in the global offset table will
 	     already have been initialized in the relocate_section function.  */
 	  BFD_ASSERT ((h->got.offset & 1) != 0);
+
+	  /* Don't emit relative relocs if they are packed.  */
+	  if (info->enable_dt_relr)
+	    goto skip_got_reloc;
+
 	  asection *sec = h->root.u.def.section;
 	  rela.r_info = ELFNN_R_INFO (0, R_RISCV_RELATIVE);
 	  rela.r_addend = (h->root.u.def.value
@@ -3680,6 +4914,8 @@ riscv_elf_finish_dynamic_symbol (struct bfd_link_info *info,
 	  bed->s->swap_reloca_out (info->output_bfd, &rela, loc);
 	}
     }
+
+ skip_got_reloc:
 
   if (h->needs_copy)
     {
@@ -3945,6 +5181,7 @@ struct riscv_pcgp_hi_reloc
   bfd_vma hi_addr;
   unsigned hi_sym;
   asection *sym_sec;
+  struct elf_link_hash_entry *h;
   bool undefined_weak;
   riscv_pcgp_hi_reloc *next;
 };
@@ -4005,6 +5242,7 @@ static bool
 riscv_record_pcgp_hi_reloc (riscv_pcgp_relocs *p, bfd_vma hi_sec_off,
 			    bfd_vma hi_addend, bfd_vma hi_addr,
 			    unsigned hi_sym, asection *sym_sec,
+			    struct elf_link_hash_entry *h,
 			    bool undefined_weak)
 {
   riscv_pcgp_hi_reloc *new = bfd_malloc (sizeof (*new));
@@ -4015,6 +5253,7 @@ riscv_record_pcgp_hi_reloc (riscv_pcgp_relocs *p, bfd_vma hi_sec_off,
   new->hi_addr = hi_addr;
   new->hi_sym = hi_sym;
   new->sym_sec = sym_sec;
+  new->h = h;
   new->undefined_weak = undefined_weak;
   new->next = p->hi;
   p->hi = new;
@@ -4113,7 +5352,12 @@ _riscv_relax_delete_bytes (bfd *abfd,
   unsigned int sec_shndx = _bfd_elf_section_from_bfd_section (abfd, sec);
   struct bfd_elf_section_data *data = elf_section_data (sec);
   bfd_byte *contents = data->this_hdr.contents;
-  size_t bytes_to_move = toaddr - addr - count;
+  size_t bytes_to_move;
+
+  if (! _bfd_elf_relax_delete_range_ok (abfd, sec, addr, count, toaddr))
+    return false;
+
+  bytes_to_move = toaddr - addr - count;
 
   /* Actually delete the bytes.  */
   sec->size -= count;
@@ -4215,6 +5459,16 @@ _riscv_relax_delete_bytes (bfd *abfd,
 	}
     }
 
+  /* Adjust the offsets for all record relr in this section.  */
+  struct relr_entry *relr = riscv_elf_section_data (sec)->relr;
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (link_info);
+  struct relr_entry *relr_end = NULL;
+  if (htab->relr_count)
+    relr_end = htab->relr + htab->relr_count;
+  for (; relr && relr < relr_end && relr->sec == sec; relr++)
+    if (relr->off > addr && relr->off < toaddr)
+      relr->off -= count;
+
   return true;
 }
 
@@ -4266,6 +5520,426 @@ _riscv_relax_delete_immediate (bfd *abfd,
     rel->r_info = ELFNN_R_INFO (0, R_RISCV_NONE);
   return _riscv_relax_delete_bytes (abfd, sec, addr, count,
 				    link_info, p, 0, sec->size);
+}
+
+/* Return the cm.jt hash table for x0, or the cm.jalt hash table for ra.  */
+
+static htab_t
+riscv_get_jvt_htab (struct bfd_link_info *info, unsigned int link_reg)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+
+  if (htab == NULL || !riscv_ensure_jvt_htab (htab))
+    return NULL;
+
+  if (link_reg == 0)
+    return htab->jvt_htab->jt_htab;
+  if (link_reg == X_RA)
+    return htab->jvt_htab->jalt_htab;
+
+  return NULL;
+}
+
+/* The zero-sized input is intentionally not a physical reservation:
+   even transient padding can invalidate a fixed-size linker-script slot.  */
+
+static bool
+riscv_jvt_layout_pending (struct bfd_link_info *info)
+{
+  riscv_jvt_htab_t *jvt = riscv_elf_hash_table (info)->jvt_htab;
+
+  return (jvt != NULL && !jvt->selection_done && jvt->jvt_sec != NULL
+	  && jvt->jvt_sec->output_section != NULL
+	  && !discarded_section (jvt->jvt_sec));
+}
+
+/* Give ordinary shortening the most favourable displacement within the
+   deferred byte allowance.  This estimates instruction cost; script
+   padding can still change, so do not use it to establish reach.  */
+
+static bfd_vma
+riscv_jvt_nearest (bfd_vma disp, bfd_vma allowance)
+{
+  if ((bfd_signed_vma) disp < 0)
+    return allowance >= -disp ? 0 : disp + allowance;
+  return allowance >= disp ? 0 : disp - allowance;
+}
+
+/* Record JAL, CALL, or CALL_PLT as a jump table candidate.  */
+
+static bool
+_bfd_riscv_jvt_record (bfd *abfd, asection *sec,
+		       asection *sym_sec,
+		       struct bfd_link_info *link_info,
+		       struct elf_link_hash_entry *h ATTRIBUTE_UNUSED,
+		       Elf_Internal_Rela *rel,
+		       bfd_vma symval,
+		       bfd_vma max_alignment ATTRIBUTE_UNUSED,
+		       bfd_vma reserve_size ATTRIBUTE_UNUSED,
+		       bool *again ATTRIBUTE_UNUSED,
+		       riscv_pcgp_relocs *pcgp_relocs ATTRIBUTE_UNUSED,
+		       bool undefined_weak ATTRIBUTE_UNUSED)
+{
+  bfd_byte *contents = elf_section_data (sec)->this_hdr.contents;
+  int type = ELFNN_R_TYPE (rel->r_info);
+  bfd_vma insn;
+  bfd_size_type benefit;
+  unsigned int rd;
+  htab_t tbljal_htab;
+  const char *name;
+  riscv_jvt_key_t key;
+
+  if (type == R_RISCV_CALL || type == R_RISCV_CALL_PLT)
+    {
+      insn = bfd_getl32 (contents + rel->r_offset + 4);
+      benefit = (4 + 4) - 2; /* AUIPC + JALR -> cm.jt/cm.jalt.  */
+    }
+  else if (type == R_RISCV_JAL)
+    {
+      insn = bfd_getl32 (contents + rel->r_offset);
+      benefit = 4 - 2; /* JAL -> cm.jt/cm.jalt.  */
+    }
+  else
+    abort ();
+
+  rd = (insn >> OP_SH_RD) & OP_MASK_RD;
+  if (sec != sym_sec)
+    {
+      /* Shortening a transfer between inputs was deferred, so its current
+	 length is not its ordinary cost.  Estimate that cost at the
+	 pre-table addresses.  A reachable compressed jump pays nothing
+	 towards the table, and a reachable JAL pays only two bytes.  */
+      riscv_jvt_htab_t *jvt = riscv_elf_hash_table (link_info)->jvt_htab;
+      bfd_vma allowance = jvt->deferred_bytes;
+      bfd_vma disp = riscv_jvt_nearest
+	(symval - (sec_addr (sec) + rel->r_offset), allowance);
+      if ((elf_elfheader (abfd)->e_flags & EF_RISCV_RVC)
+	  && (rd == 0 || (ARCH_SIZE == 32 && rd == X_RA))
+	  && VALID_CJTYPE_IMM (disp))
+	return true;
+      if (VALID_JTYPE_IMM (disp)
+	  || VALID_ITYPE_IMM (riscv_jvt_nearest (symval, allowance)))
+	benefit = 2;
+    }
+  else if (VALID_ITYPE_IMM (symval))
+    /* A long same-input CALL may still use a four-byte JALR via x0
+       once the target's absolute address is settled.  */
+    benefit = 2;
+  tbljal_htab = riscv_get_jvt_htab (link_info, rd);
+
+  if (tbljal_htab == NULL)
+    return true;
+
+  if (!riscv_jvt_init_key (link_info, abfd, rel, &key, &name))
+    return true;
+
+  return riscv_update_jvt_entry (riscv_elf_hash_table (link_info)->jvt_htab,
+				 tbljal_htab, &key, benefit, name);
+}
+
+static void
+riscv_set_jvt_addr (struct bfd_link_info *info, unsigned int index,
+		    bfd_vma addr)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  bfd_byte *loc;
+
+  BFD_ASSERT (index < ZCMT_TOTAL_ENTRIES);
+  BFD_ASSERT (htab->jvt_htab != NULL);
+
+  addr &= ~(bfd_vma) 1;
+  loc = htab->jvt_htab->jvt_addrs + index * RISCV_ELF_WORD_BYTES;
+  bfd_put_NN (info->output_bfd, addr, loc);
+}
+
+typedef struct
+{
+  riscv_jvt_htab_t *htab;
+  unsigned int start;
+  unsigned int end;
+} riscv_jvt_args;
+
+static int
+riscv_compare_jvt_key (const riscv_jvt_key_t *key1, const char *name1,
+		       const riscv_jvt_key_t *key2, const char *name2)
+{
+  int cmp;
+
+  cmp = strcmp (name1 == NULL ? "" : name1, name2 == NULL ? "" : name2);
+  if (cmp != 0)
+    return cmp;
+
+  cmp = strcmp (bfd_get_filename (key1->input_bfd),
+		bfd_get_filename (key2->input_bfd));
+  if (cmp != 0)
+    return cmp;
+
+  if (key1->symndx != key2->symndx)
+    return key1->symndx < key2->symndx ? -1 : 1;
+  if (key1->addend != key2->addend)
+    return key1->addend < key2->addend ? -1 : 1;
+  if (key1->use_plt != key2->use_plt)
+    return key1->use_plt ? 1 : -1;
+  return 0;
+}
+
+static bool
+riscv_jvt_entry_better (const riscv_jvt_htab_entry *entry,
+			const riscv_jvt_slot_t *slot)
+{
+  if (slot->benefit == 0)
+    return true;
+  if (entry->benefit != slot->benefit)
+    return entry->benefit > slot->benefit;
+  if (entry->first_seen != slot->first_seen)
+    return entry->first_seen < slot->first_seen;
+  return riscv_compare_jvt_key (&entry->key, entry->name, &slot->key,
+				slot->name) < 0;
+}
+
+static int
+riscv_ranking_jvt (void **entry_ptr, void *arg_)
+{
+  const riscv_jvt_htab_entry *entry = *entry_ptr;
+  riscv_jvt_args *arg = arg_;
+  riscv_jvt_slot_t *slots = arg->htab->slots;
+  unsigned int left;
+
+  for (left = arg->start; left <= arg->end; left++)
+    if (riscv_jvt_entry_better (entry, &slots[left]))
+      break;
+
+  if (left > arg->end)
+    return true;
+
+  for (unsigned int idx = arg->end; idx > left; idx--)
+    slots[idx] = slots[idx - 1];
+
+  slots[left].benefit = entry->benefit;
+  slots[left].first_seen = entry->first_seen;
+  slots[left].name = entry->name;
+  slots[left].key = entry->key;
+
+  return true;
+}
+
+static bool
+riscv_record_jvt_index (htab_t htab, riscv_jvt_args *args,
+			unsigned int count)
+{
+  riscv_jvt_htab_t *jvt_htab = args->htab;
+  riscv_jvt_slot_t *slots = jvt_htab->slots;
+  riscv_jvt_htab_entry *entry = NULL;
+  unsigned int idx, end;
+
+  end = args->start + count;
+  for (idx = args->start; idx < end; idx++)
+    {
+      riscv_jvt_htab_entry search =
+	{
+	  .index = 0,
+	  .key = slots[idx].key,
+	  .benefit = 0,
+	  .first_seen = 0,
+	  .name = NULL,
+	};
+
+      entry = htab_find (htab, &search);
+
+      BFD_ASSERT (entry != NULL);
+      entry->index = idx + 1;
+      jvt_htab->total_benefits += slots[idx].benefit;
+    }
+
+  if (entry != NULL && entry->index != 0)
+    jvt_htab->end_idx = entry->index;
+
+  return true;
+}
+
+/* Undo the empty placeholder's contribution to the output flags.  Its
+   SEC_CODE flag was needed for orphan placement, but must not turn
+   script data into code.  Its zero entry size must not suppress the
+   merge flags of the remaining inputs.  Script-provided program
+   header flags are independent of these.  */
+
+static void
+riscv_jvt_restore_output_flags (asection *out, asection *jvt)
+{
+  bool has_input = false, has_code = false;
+  flagword merge = SEC_MERGE | SEC_STRINGS;
+  unsigned int entsize = 0;
+
+  for (asection *s = out->map_head.s; s != NULL; s = s->map_head.s)
+    if (s->output_section == out && !(s->flags & SEC_EXCLUDE))
+      {
+	/* ld normally copies private ELF flags from the first input.  */
+	if (!has_input && out->map_head.s == jvt
+	    && bfd_get_flavour (s->owner) == bfd_target_elf_flavour)
+	  elf_section_flags (out)
+	    |= elf_section_flags (s) & (SHF_MASKOS | SHF_MASKPROC);
+	if (!has_input)
+	  entsize = s->entsize;
+	else if (entsize != s->entsize)
+	  merge = 0;
+	merge &= s->flags;
+	if ((s->flags & SEC_CODE) != 0)
+	  has_code = true;
+	has_input = true;
+      }
+
+  if (!has_code)
+    out->flags &= ~SEC_CODE;
+  if (has_input && (merge & SEC_MERGE) != 0)
+    {
+      out->flags |= merge;
+      out->entsize = entsize;
+    }
+  if (!has_input)
+    {
+      /* The first mapped input also replaced the default ELF attributes
+	 for this output name.  In a script-only section restore them as
+	 in _bfd_elf_new_section_hook (e.g. SHF_EXECINSTR for .text).  */
+      const struct elf_backend_data *bed = get_elf_backend_data (out->owner);
+      const struct bfd_elf_special_section *special
+	= bed->get_sec_type_attr (out->owner, out);
+
+      if (special != NULL)
+	elf_section_flags (out) |= special->attr;
+    }
+}
+
+static bool
+riscv_jvt_profiling (riscv_jvt_htab_t *jvt_htab, riscv_jvt_args *args)
+{
+  bfd_size_type jt_prefix[ZCMT_JT_NUM_ENTRIES + 1];
+  bfd_size_type jalt_prefix[ZCMT_JALT_NUM_ENTRIES + 1];
+  unsigned int jt_count = 0;
+  unsigned int jalt_count = 0;
+  unsigned int best_jt = 0;
+  unsigned int best_jalt = 0;
+  unsigned int best_entries = 0;
+  bfd_size_type best_benefit = 0;
+  bfd_size_type best_net = 0;
+
+  memset (jvt_htab->slots, 0,
+	  sizeof (riscv_jvt_slot_t) * ZCMT_TOTAL_ENTRIES);
+  jvt_htab->total_benefits = 0;
+  jvt_htab->end_idx = 0;
+
+  args->start = ZCMT_JT_BEGIN;
+  args->end = ZCMT_JT_END;
+  htab_traverse (jvt_htab->jt_htab, riscv_ranking_jvt, args);
+
+  args->start = ZCMT_JALT_BEGIN;
+  args->end = ZCMT_JALT_END;
+  htab_traverse (jvt_htab->jalt_htab, riscv_ranking_jvt, args);
+
+  jt_prefix[0] = 0;
+  while (jt_count < ZCMT_JT_NUM_ENTRIES
+	 && jvt_htab->slots[ZCMT_JT_BEGIN + jt_count].benefit != 0)
+    {
+      jt_prefix[jt_count + 1]
+	= jt_prefix[jt_count]
+	  + jvt_htab->slots[ZCMT_JT_BEGIN + jt_count].benefit;
+      jt_count++;
+    }
+
+  jalt_prefix[0] = 0;
+  while (jalt_count < ZCMT_JALT_NUM_ENTRIES
+	 && jvt_htab->slots[ZCMT_JALT_BEGIN + jalt_count].benefit != 0)
+    {
+      jalt_prefix[jalt_count + 1]
+	= jalt_prefix[jalt_count]
+	  + jvt_htab->slots[ZCMT_JALT_BEGIN + jalt_count].benefit;
+      jalt_count++;
+    }
+
+  for (unsigned int jt = 0; jt <= jt_count; jt++)
+    for (unsigned int jalt = 0; jalt <= jalt_count; jalt++)
+      {
+	unsigned int entries;
+	bfd_size_type benefit;
+	bfd_size_type table_cost, net;
+
+	if (jt == 0 && jalt == 0)
+	  entries = 0;
+	else if (jalt == 0)
+	  entries = jt;
+	else
+	  entries = ZCMT_JALT_BEGIN + jalt;
+
+	benefit = jt_prefix[jt] + jalt_prefix[jalt];
+	table_cost = (bfd_size_type) entries * RISCV_ELF_WORD_BYTES;
+	net = benefit > table_cost ? benefit - table_cost : 0;
+
+	if (net > best_net
+	    || (net == best_net
+		&& (entries < best_entries
+		    || (entries == best_entries
+			&& benefit > best_benefit))))
+	  {
+	    best_net = net;
+	    best_jt = jt;
+	    best_jalt = jalt;
+	    best_entries = entries;
+	    best_benefit = benefit;
+	  }
+      }
+
+  if (best_net == 0)
+    {
+      if (jvt_htab->jvt_sec != NULL)
+	{
+	  asection *sec = jvt_htab->jvt_sec;
+	  asection *out_sec = sec->output_section;
+
+	  /* Discard our input, not an output section owned by the script.
+	     The previous sizing pass (rawsize) also counts script bytes
+	     and padding, which do not appear in the list of inputs.  */
+	  sec->flags &= ~SEC_KEEP;
+	  sec->flags |= SEC_EXCLUDE;
+	  sec->output_section = bfd_abs_section_ptr;
+
+	  if (out_sec != NULL && out_sec != bfd_abs_section_ptr
+	      && strcmp (out_sec->name, TABLE_JUMP_SEC_NAME) == 0
+	      && out_sec->map_head.s == sec && out_sec->map_tail.s == sec
+	      && out_sec->rawsize == 0 && out_sec->size == 0)
+	    {
+	      out_sec->flags &= ~SEC_KEEP;
+	      out_sec->flags |= SEC_EXCLUDE;
+	      if (!bfd_section_removed_from_list (out_sec->owner, out_sec))
+		{
+		  bfd_section_list_remove (out_sec->owner, out_sec);
+		  out_sec->owner->section_count--;
+		}
+	    }
+	  else if (out_sec != NULL && !bfd_is_abs_section (out_sec))
+	    riscv_jvt_restore_output_flags (out_sec, sec);
+
+	  if (sec != out_sec
+	      && !bfd_section_removed_from_list (sec->owner, sec))
+	    {
+	      bfd_section_list_remove (sec->owner, sec);
+	      sec->owner->section_count--;
+	    }
+	}
+      jvt_htab->end_idx = -1;
+      return true;
+    }
+
+  args->start = ZCMT_JT_BEGIN;
+  args->end = ZCMT_JT_END;
+  riscv_record_jvt_index (jvt_htab->jt_htab, args, best_jt);
+
+  args->start = ZCMT_JALT_BEGIN;
+  args->end = ZCMT_JALT_END;
+  riscv_record_jvt_index (jvt_htab->jalt_htab, args, best_jalt);
+
+  jvt_htab->end_idx = best_entries;
+  jvt_htab->total_benefits = best_benefit;
+
+  return true;
 }
 
 /* Return true if TYPE is a delete relocation.  */
@@ -4342,16 +6016,164 @@ riscv_relax_resolve_delete_relocs (bfd *abfd,
 
 typedef bool (*relax_func_t) (bfd *, asection *, asection *,
 			      struct bfd_link_info *,
+			      struct elf_link_hash_entry *,
 			      Elf_Internal_Rela *,
 			      bfd_vma, bfd_vma, bfd_vma, bool *,
 			      riscv_pcgp_relocs *,
 			      bool undefined_weak);
+
+/* Mark JAL/CALL/CALL_PLT to use table jump instructions.  */
+
+static bool
+_bfd_riscv_jvt_mark (bfd *abfd, asection *sec,
+		     asection *sym_sec ATTRIBUTE_UNUSED,
+		     struct bfd_link_info *link_info,
+		     struct elf_link_hash_entry *h ATTRIBUTE_UNUSED,
+		     Elf_Internal_Rela *rel,
+		     bfd_vma symval ATTRIBUTE_UNUSED,
+		     bfd_vma max_alignment ATTRIBUTE_UNUSED,
+		     bfd_vma reserve_size ATTRIBUTE_UNUSED,
+		     bool *again,
+		     riscv_pcgp_relocs *pcgp_relocs,
+		     bool undefined_weak ATTRIBUTE_UNUSED)
+{
+  bfd_byte *contents = elf_section_data (sec)->this_hdr.contents;
+  int type = ELFNN_R_TYPE (rel->r_info);
+  bfd_byte *jump_inst_location = NULL;
+  bfd_vma target, jump_inst;
+  unsigned int rd;
+  htab_t tbljal_htab;
+  riscv_jvt_key_t key;
+  const char *name;
+  riscv_jvt_htab_entry search;
+  riscv_jvt_htab_entry *entry;
+  size_t delete_count = 0;
+
+  if (type == R_RISCV_JAL)
+    {
+      jump_inst_location = contents + rel->r_offset;
+      delete_count = 2;
+    }
+  else if (type == R_RISCV_CALL || type == R_RISCV_CALL_PLT)
+    {
+      jump_inst_location = contents + rel->r_offset + 4;
+      delete_count = 6;
+    }
+  else
+    {
+      /* Dispatch should only pass JAL/CALL/CALL_PLT here.  Keep malformed
+	 or unexpected input from turning an internal invariant into a crash.  */
+      BFD_ASSERT (false);
+      return true;
+    }
+
+  jump_inst = bfd_getl32 (jump_inst_location);
+  rd = (jump_inst >> OP_SH_RD) & OP_MASK_RD;
+  tbljal_htab = riscv_get_jvt_htab (link_info, rd);
+
+  /* Check if it uses a valid link register.  */
+  if (tbljal_htab == NULL)
+    return true;
+
+  if (!riscv_jvt_init_key (link_info, abfd, rel, &key, &name))
+    return true;
+
+  search.index = 0;
+  search.key = key;
+  search.benefit = 0;
+  search.first_seen = 0;
+  search.name = NULL;
+  entry = htab_find (tbljal_htab, &search);
+
+  /* entry->index == 0 when the entry is not used as a table jump entry.  */
+  if (entry != NULL && entry->index > 0)
+    {
+      target = MATCH_CM_JT | ENCODE_ZCMT_INDEX (entry->index - 1);
+      bfd_putl16 (target, contents + rel->r_offset);
+      rel->r_info
+	= ELFNN_R_INFO (ELFNN_R_SYM (rel->r_info), R_RISCV_TABLE_JUMP);
+      *again = true;
+      return riscv_relax_delete_bytes (abfd, sec, rel->r_offset + 2,
+				       delete_count, link_info, pcgp_relocs,
+				       rel + 1, false);
+    }
+
+  return true;
+}
+
+/* Set on an output section that the linker script places right after the
+   output section before it, so that it moves when that one shrinks.  */
+#define riscv_os_follows_prev(sec) ((sec)->sec_flg1)
+
+/* Called by the linker before relaxing, for each output section SEC that
+   follows the output section before it in the linker script.  */
+
+void
+bfd_elfNN_riscv_set_os_follows_prev (asection *sec)
+{
+  riscv_os_follows_prev (sec) = 1;
+}
+
+/* Return true if output section TO follows FROM with only alignment
+   padding between them, so that TO moves when FROM shrinks.  Each output
+   section after FROM must follow the one before it in the linker script,
+   or two sections placed independently may happen to be adjacent.  Use
+   the sizes from the last sizing pass, which match the current VMAs of
+   the sections not yet sized in this pass.  */
+
+static bool
+riscv_relax_os_follows (asection *from, asection *to)
+{
+  bfd_vma end = from->vma + from->rawsize;
+  asection *o;
+
+  for (o = from->next; o != NULL; o = o->next)
+    {
+      if ((o->flags & SEC_ALLOC) == 0)
+	continue;
+      if (!riscv_os_follows_prev (o)
+	  || o->vma != align_power (end, o->alignment_power))
+	return false;
+      if (o == to)
+	return true;
+      end = o->vma + o->rawsize;
+    }
+  return false;
+}
+
+/* Return how much the distance from PC in SEC to SYMVAL in SYM_SEC can
+   still grow as later relaxations delete bytes.  This is zero within one
+   output section, or when the later output section follows the earlier
+   one.  Otherwise the later one may sit at a fixed address, so bytes
+   deleted before PC in its output section move PC away from a later
+   target, and bytes deleted before the symbol in its output section move
+   the target away from an earlier PC.  SYMVAL includes ADDEND, which
+   relaxation does not adjust, so only the symbol moves.  */
+
+static bfd_vma
+riscv_relax_xsec_growth (asection *sec, bfd_vma pc,
+			 asection *sym_sec, bfd_vma symval, bfd_vma addend)
+{
+  asection *os = sec->output_section;
+  asection *sym_os = sym_sec->output_section;
+  bfd_vma sym = symval - addend;
+
+  if (sym_os == os)
+    return 0;
+  if (symval >= pc)
+    return riscv_relax_os_follows (os, sym_os) ? 0 : pc - os->vma;
+  if (bfd_is_abs_section (sym_os) || bfd_is_und_section (sym_os)
+      || riscv_relax_os_follows (sym_os, os))
+    return 0;
+  return sym > sym_os->vma ? sym - sym_os->vma : 0;
+}
 
 /* Relax AUIPC + JALR into JAL.  */
 
 static bool
 _bfd_riscv_relax_call (bfd *abfd, asection *sec, asection *sym_sec,
 		       struct bfd_link_info *link_info,
+		       struct elf_link_hash_entry *_h ATTRIBUTE_UNUSED,
 		       Elf_Internal_Rela *rel,
 		       bfd_vma symval,
 		       bfd_vma max_alignment,
@@ -4362,19 +6184,26 @@ _bfd_riscv_relax_call (bfd *abfd, asection *sec, asection *sym_sec,
 {
   bfd_byte *contents = elf_section_data (sec)->this_hdr.contents;
   bfd_vma foff = symval - (sec_addr (sec) + rel->r_offset);
-  bool near_zero = (symval + RISCV_IMM_REACH / 2) < RISCV_IMM_REACH;
+  bool near_zero = ((symval + RISCV_IMM_REACH / 2) < RISCV_IMM_REACH
+		    && !riscv_jvt_layout_pending (link_info));
   bfd_vma auipc, jalr;
   int rd, r_type, len = 4, rvc = elf_elfheader (abfd)->e_flags & EF_RISCV_RVC;
 
   /* If the call crosses section boundaries, an alignment directive could
      cause the PC-relative offset to later increase, so we need to add in the
      max alignment of any section inclusive from the call to the target.
-     Otherwise, we only need to use the alignment of the current section.  */
+     Otherwise, we only need to use the alignment of the current section.
+     Deleted bytes can also move the call away from a target in another
+     output section (PR 35029).  */
   if (VALID_JTYPE_IMM (foff))
     {
       if (sym_sec->output_section == sec->output_section
 	  && sym_sec->output_section != bfd_abs_section_ptr)
 	max_alignment = (bfd_vma) 1 << sym_sec->output_section->alignment_power;
+      else
+	max_alignment += riscv_relax_xsec_growth (sec, symval - foff,
+						  sym_sec, symval,
+						  rel->r_addend);
       foff += ((bfd_signed_vma) foff < 0 ? -max_alignment : max_alignment);
     }
 
@@ -4432,6 +6261,7 @@ _bfd_riscv_relax_call (bfd *abfd, asection *sec, asection *sym_sec,
 static bool
 _bfd_riscv_relax_jal (bfd *abfd, asection *sec, asection *sym_sec,
 		      struct bfd_link_info *link_info,
+		      struct elf_link_hash_entry *h ATTRIBUTE_UNUSED,
 		      Elf_Internal_Rela *rel,
 		      bfd_vma symval,
 		      bfd_vma max_alignment,
@@ -4458,12 +6288,18 @@ _bfd_riscv_relax_jal (bfd *abfd, asection *sec, asection *sym_sec,
   /* If the jump crosses section boundaries, an alignment directive could
      cause the PC-relative offset to later increase, so we need to add in the
      max alignment of any section inclusive from the jump to the target.
-     Otherwise, we only need to use the alignment of the current section.  */
+     Otherwise, we only need to use the alignment of the current section.
+     Deleted bytes can also move the jump away from a target in another
+     output section (PR 35029).  */
   if (VALID_CJTYPE_IMM (foff))
     {
       if (sym_sec->output_section == sec->output_section
 	  && sym_sec->output_section != bfd_abs_section_ptr)
 	max_alignment = (bfd_vma) 1 << sym_sec->output_section->alignment_power;
+      else
+	max_alignment += riscv_relax_xsec_growth (sec, symval - foff,
+						  sym_sec, symval,
+						  rel->r_addend);
       foff += ((bfd_signed_vma) foff < 0 ? -max_alignment : max_alignment);
     }
 
@@ -4523,6 +6359,7 @@ _bfd_riscv_relax_lui (bfd *abfd,
 		      asection *sec,
 		      asection *sym_sec,
 		      struct bfd_link_info *link_info,
+		      struct elf_link_hash_entry *_h ATTRIBUTE_UNUSED,
 		      Elf_Internal_Rela *rel,
 		      bfd_vma symval,
 		      bfd_vma max_alignment,
@@ -4648,6 +6485,7 @@ _bfd_riscv_relax_tls_le (bfd *abfd,
 			 asection *sec,
 			 asection *sym_sec ATTRIBUTE_UNUSED,
 			 struct bfd_link_info *link_info,
+			 struct elf_link_hash_entry *_h ATTRIBUTE_UNUSED,
 			 Elf_Internal_Rela *rel,
 			 bfd_vma symval,
 			 bfd_vma max_alignment ATTRIBUTE_UNUSED,
@@ -4683,6 +6521,111 @@ _bfd_riscv_relax_tls_le (bfd *abfd,
     }
 }
 
+/* Relax TLSDESC (global-dynamic) references to TLS IE or LE references. */
+
+static bool
+_bfd_riscv_relax_tlsdesc (bfd *abfd,
+			  asection *sec,
+			  asection *sym_sec,
+			  struct bfd_link_info *link_info,
+			  struct elf_link_hash_entry *h,
+			  Elf_Internal_Rela *rel,
+			  bfd_vma symval,
+			  bfd_vma max_alignment ATTRIBUTE_UNUSED,
+			  bfd_vma reserve_size ATTRIBUTE_UNUSED,
+			  bool *again,
+			  riscv_pcgp_relocs *pcgp_relocs,
+			  bool undefined_weak)
+{
+  BFD_ASSERT (rel->r_offset + 4 <= sec->size);
+  BFD_ASSERT (bfd_link_executable (link_info));
+  riscv_pcgp_hi_reloc *hi = NULL;
+  bool local_exec;
+  unsigned sym;
+
+  /* Chain the _LO relocs to their corresponding _HI reloc to compute the
+     actual target address.  */
+  switch (ELFNN_R_TYPE (rel->r_info)) {
+    case R_RISCV_TLSDESC_HI20: {
+      /* If the corresponding lo relocation has already been seen then it's not
+	 safe to relax this relocation.  */
+      if (riscv_find_pcgp_lo_reloc (pcgp_relocs, rel->r_offset))
+	return true;
+      riscv_record_pcgp_hi_reloc (pcgp_relocs,
+				  rel->r_offset,
+				  rel->r_addend,
+				  symval,
+				  ELFNN_R_SYM (rel->r_info),
+				  sym_sec,
+				  h,
+				  undefined_weak);
+      sym = ELFNN_R_SYM (rel->r_info);
+      break;
+    }
+
+    case R_RISCV_TLSDESC_LOAD_LO12:
+    case R_RISCV_TLSDESC_ADD_LO12:
+    case R_RISCV_TLSDESC_CALL: {
+      bfd_vma hi_sec_off = symval - sec_addr (sym_sec);
+      hi = riscv_find_pcgp_hi_reloc (pcgp_relocs, hi_sec_off);
+      if (hi == NULL) {
+	riscv_record_pcgp_lo_reloc (pcgp_relocs, hi_sec_off);
+	return true;
+      }
+      sym = hi->hi_sym;
+      symval = hi->hi_addr;
+      sym_sec = hi->sym_sec;
+      h = hi->h;
+      break;
+    }
+    default:
+      abort ();
+  }
+
+  local_exec = SYMBOL_REFERENCES_LOCAL (link_info, h);
+
+  switch (ELFNN_R_TYPE (rel->r_info)) {
+    case R_RISCV_TLSDESC_HI20:
+      *again = true;
+      if (! riscv_relax_delete_bytes (abfd, sec, rel->r_offset, 4, link_info,
+				      pcgp_relocs, rel, false))
+	return false;
+      break;
+    case R_RISCV_TLSDESC_LOAD_LO12:
+      if (! riscv_relax_delete_bytes (abfd, sec, rel->r_offset, 4, link_info,
+				      pcgp_relocs, rel, false))
+	return false;
+      break;
+    case R_RISCV_TLSDESC_ADD_LO12:
+      if (local_exec)
+	{
+	  rel->r_info = ELFNN_R_INFO (sym, R_RISCV_TLSDESC_LE_HI);
+	  rel->r_addend += hi->hi_addend;
+	}
+      else
+	rel->r_info = ELFNN_R_INFO (sym, R_RISCV_TLSDESC_IE_HI);
+      break;
+    case R_RISCV_TLSDESC_CALL:
+      if (local_exec)
+	{
+	  rel->r_info = ELFNN_R_INFO (sym, R_RISCV_TLSDESC_LE_LO);
+	  rel->r_addend += hi->hi_addend;
+	}
+      else
+	/* Keep the label symbol.  The auipc and load at the label are
+	   deleted, so it now points to the IE auipc, and this reloc pairs
+	   with it like a %pcrel_lo.  */
+	rel->r_info = ELFNN_R_INFO (ELFNN_R_SYM (rel->r_info),
+				    R_RISCV_TLSDESC_IE_LO);
+      break;
+    default:
+      abort ();
+  }
+
+  return true;
+}
+
+
 /* Implement R_RISCV_ALIGN by deleting excess alignment NOPs.
    Once we've handled an R_RISCV_ALIGN, we can't relax anything else.  */
 
@@ -4690,6 +6633,7 @@ static bool
 _bfd_riscv_relax_align (bfd *abfd, asection *sec,
 			asection *sym_sec,
 			struct bfd_link_info *link_info,
+			struct elf_link_hash_entry *_h ATTRIBUTE_UNUSED,
 			Elf_Internal_Rela *rel,
 			bfd_vma symval,
 			bfd_vma max_alignment ATTRIBUTE_UNUSED,
@@ -4743,91 +6687,62 @@ _bfd_riscv_relax_align (bfd *abfd, asection *sec,
 				   NULL, NULL, false);
 }
 
-/* Relax PC-relative references to GP-relative references.  */
+/* Return true if the symbol has an absolute address that cannot change
+   during relaxation.  Note that this does not include values defined by
+   scripts, such as ABSOLUTE(.), because those may still change with the
+   layout.  */
 
 static bool
-_bfd_riscv_relax_pc (bfd *abfd ATTRIBUTE_UNUSED,
-		     asection *sec,
-		     asection *sym_sec,
-		     struct bfd_link_info *link_info,
-		     Elf_Internal_Rela *rel,
-		     bfd_vma symval,
-		     bfd_vma max_alignment,
-		     bfd_vma reserve_size,
-		     bool *again,
-		     riscv_pcgp_relocs *pcgp_relocs,
-		     bool undefined_weak)
+riscv_symbol_address_fixed_p (asection *sym_sec,
+			      const struct bfd_link_hash_entry *h)
+{
+  return bfd_is_abs_section (sym_sec) && (h == NULL || !h->ldscript_def);
+}
+
+/* Check whether the target is in range of x0 or gp.  */
+
+static bool
+riscv_relax_pc_in_range (asection *sec, asection *sym_sec,
+			 struct bfd_link_info *link_info,
+			 const struct bfd_link_hash_entry *h, bfd_vma symval,
+			 bfd_vma max_alignment, bfd_vma reserve_size,
+			 bool undefined_weak)
 {
   struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (link_info);
-  /* Can relax to x0 even when gp relaxation is disabled.  */
   bfd_vma gp = htab->params->relax_gp
 	       ? riscv_global_pointer_value (link_info)
 	       : 0;
+
+  /* Can relax to x0 even when gp relaxation is disabled or gp relaxation
+     is enabled while the global pointer is 0.  */
+  if (gp == 0)
+    return VALID_ITYPE_IMM (symval);
+
+  /* An undefined weak reference has no object size to reserve.  */
+  if (undefined_weak)
+    reserve_size = 0;
+
   bfd_vma data_segment_alignment = link_info->relro
 				   ? ELF_MAXPAGESIZE + ELF_COMMONPAGESIZE
 				   : ELF_MAXPAGESIZE;
 
-  BFD_ASSERT (rel->r_offset + 4 <= sec->size);
+  struct bfd_link_hash_entry *gp_h
+    = bfd_link_hash_lookup (link_info->hash, RISCV_GP_SYMBOL, false,
+			   false, true);
 
-  /* Chain the _LO relocs to their cooresponding _HI reloc to compute the
-     actual target address.  */
-  riscv_pcgp_hi_reloc hi_reloc;
-  memset (&hi_reloc, 0, sizeof (hi_reloc));
-  switch (ELFNN_R_TYPE (rel->r_info))
-    {
-    case R_RISCV_PCREL_LO12_I:
-    case R_RISCV_PCREL_LO12_S:
-      {
-	/* If the %lo has an addend, it isn't for the label pointing at the
-	   hi part instruction, but rather for the symbol pointed at by the
-	   hi part instruction.  So we must subtract it here for the lookup.
-	   It is still used below in the final symbol address.  */
-	bfd_vma hi_sec_off = symval - sec_addr (sym_sec) - rel->r_addend;
-	riscv_pcgp_hi_reloc *hi = riscv_find_pcgp_hi_reloc (pcgp_relocs,
-							    hi_sec_off);
-	if (hi == NULL)
-	  {
-	    riscv_record_pcgp_lo_reloc (pcgp_relocs, hi_sec_off);
-	    return true;
-	  }
+  bool target_is_fixed
+    = undefined_weak || riscv_symbol_address_fixed_p (sym_sec, h);
+  bool gp_is_fixed
+    = riscv_symbol_address_fixed_p (gp_h->u.def.section, gp_h);
 
-	hi_reloc = *hi;
-	symval = hi_reloc.hi_addr;
-	sym_sec = hi_reloc.sym_sec;
-
-	/* We can not know whether the undefined weak symbol is referenced
-	   according to the information of R_RISCV_PCREL_LO12_I/S.  Therefore,
-	   we have to record the 'undefined_weak' flag when handling the
-	   corresponding R_RISCV_HI20 reloc in riscv_record_pcgp_hi_reloc.  */
-	undefined_weak = hi_reloc.undefined_weak;
-      }
-      break;
-
-    case R_RISCV_PCREL_HI20:
-      /* Mergeable symbols and code might later move out of range.  */
-      if (! undefined_weak
-	  && sym_sec->flags & (SEC_MERGE | SEC_CODE))
-	return true;
-
-      /* If the cooresponding lo relocation has already been seen then it's not
-         safe to relax this relocation.  */
-      if (riscv_find_pcgp_lo_reloc (pcgp_relocs, rel->r_offset))
-	return true;
-
-      break;
-
-    default:
-      abort ();
-    }
-
-  if (!undefined_weak && gp)
+  /* No alignment margin is needed when both addresses are fixed.  */
+  if (target_is_fixed && gp_is_fixed)
+    max_alignment = 0;
+  else
     {
       /* If gp and the symbol are in the same output section, which is not the
 	 abs section, then consider only that output section's alignment.  */
-      struct bfd_link_hash_entry *h =
-	bfd_link_hash_lookup (link_info->hash, RISCV_GP_SYMBOL, false, false,
-			      true);
-      if (h->u.def.section->output_section == sym_sec->output_section
+      if (gp_h->u.def.section->output_section == sym_sec->output_section
 	  && sym_sec->output_section != bfd_abs_section_ptr)
 	max_alignment = (bfd_vma) 1 << sym_sec->output_section->alignment_power;
       else
@@ -4856,12 +6771,98 @@ _bfd_riscv_relax_pc (bfd *abfd ATTRIBUTE_UNUSED,
      Valid gp range conservatively because of alignment issue.
 
      Should we also consider the alignment issue for x0 base?  */
-  if (undefined_weak
-      || VALID_ITYPE_IMM (symval)
-      || (symval >= gp
-	  && VALID_ITYPE_IMM (symval - gp + max_alignment + reserve_size))
-      || (symval < gp
-	  && VALID_ITYPE_IMM (symval - gp - max_alignment - reserve_size)))
+
+  /* We shall not accept an undefined weak reference unconditionally
+     here because it may have a non-zero addend.
+     Check the actual GP displacement before applying the margin, and use
+     its sign to choose the margin direction.  */
+  bfd_signed_vma gp_offset = symval - gp;
+  if (VALID_ITYPE_IMM (symval)
+      || (VALID_ITYPE_IMM (gp_offset)
+	  && (gp_offset >= 0
+	      ? VALID_ITYPE_IMM (gp_offset + max_alignment + reserve_size)
+	      : VALID_ITYPE_IMM (gp_offset - max_alignment - reserve_size))))
+    return true;
+
+  return false;
+}
+
+/* Relax PC-relative references to GP-relative references.  */
+
+static bool
+_bfd_riscv_relax_pc (bfd *abfd ATTRIBUTE_UNUSED,
+		     asection *sec,
+		     asection *sym_sec,
+		     struct bfd_link_info *link_info,
+		     struct elf_link_hash_entry *_h,
+		     Elf_Internal_Rela *rel,
+		     bfd_vma symval,
+		     bfd_vma max_alignment,
+		     bfd_vma reserve_size,
+		     bool *again,
+		     riscv_pcgp_relocs *pcgp_relocs,
+		     bool undefined_weak)
+{
+  BFD_ASSERT (rel->r_offset + 4 <= sec->size);
+
+  /* Chain the _LO relocs to their cooresponding _HI reloc to compute the
+     actual target address.  */
+  riscv_pcgp_hi_reloc hi_reloc;
+  memset (&hi_reloc, 0, sizeof (hi_reloc));
+  switch (ELFNN_R_TYPE (rel->r_info))
+    {
+    case R_RISCV_PCREL_LO12_I:
+    case R_RISCV_PCREL_LO12_S:
+      {
+	/* If the %lo has an addend, it isn't for the label pointing at the
+	   hi part instruction, but rather for the symbol pointed at by the
+	   hi part instruction.  So we must subtract it here for the lookup.
+	   It is still used below in the final symbol address.  */
+	bfd_vma hi_sec_off = symval - sec_addr (sym_sec) - rel->r_addend;
+	riscv_pcgp_hi_reloc *hi = riscv_find_pcgp_hi_reloc (pcgp_relocs,
+							    hi_sec_off);
+	if (hi == NULL)
+	  {
+	    riscv_record_pcgp_lo_reloc (pcgp_relocs, hi_sec_off);
+	    return true;
+	  }
+
+	hi_reloc = *hi;
+	symval = hi_reloc.hi_addr;
+	sym_sec = hi_reloc.sym_sec;
+	_h = hi_reloc.h;
+
+	/* HI already checked the target size, do not count twice here.  */
+	reserve_size = 0;
+
+	/* We can not know whether the undefined weak symbol is referenced
+	   according to the information of R_RISCV_PCREL_LO12_I/S.  Therefore,
+	   we have to record the 'undefined_weak' flag when handling the
+	   corresponding R_RISCV_HI20 reloc in riscv_record_pcgp_hi_reloc.  */
+	undefined_weak = hi_reloc.undefined_weak;
+      }
+      break;
+
+    case R_RISCV_PCREL_HI20:
+      /* Mergeable symbols and code might later move out of range.  */
+      if (! undefined_weak
+	  && sym_sec->flags & (SEC_MERGE | SEC_CODE))
+	return true;
+
+      /* If the cooresponding lo relocation has already been seen then it's not
+         safe to relax this relocation.  */
+      if (riscv_find_pcgp_lo_reloc (pcgp_relocs, rel->r_offset))
+	return true;
+
+      break;
+
+    default:
+      abort ();
+    }
+
+  if (riscv_relax_pc_in_range (sec, sym_sec, link_info,
+			       _h ? &_h->root : NULL, symval,
+			       max_alignment, reserve_size, undefined_weak))
     {
       unsigned sym = hi_reloc.hi_sym;
       switch (ELFNN_R_TYPE (rel->r_info))
@@ -4883,12 +6884,13 @@ _bfd_riscv_relax_pc (bfd *abfd ATTRIBUTE_UNUSED,
 				      symval,
 				      ELFNN_R_SYM(rel->r_info),
 				      sym_sec,
+				      _h,
 				      undefined_weak);
 	  /* Delete unnecessary AUIPC and reuse the reloc.  */
 	  *again = true;
-	  riscv_relax_delete_bytes (abfd, sec, rel->r_offset, 4, link_info,
-				    pcgp_relocs, rel, false);
-	  return true;
+	  return riscv_relax_delete_bytes (abfd, sec, rel->r_offset, 4,
+					   link_info, pcgp_relocs, rel,
+					   false);
 
 	default:
 	  abort ();
@@ -4909,11 +6911,297 @@ bfd_elfNN_riscv_set_data_segment_info (struct bfd_link_info *info,
   htab->data_segment_phase = data_segment_phase;
 }
 
-/* Relax a section.
+/* A relax pass.  riscv_init_relax_passes picks the passes for a link and
+   their order; info->relax_pass indexes that list.  */
 
-   Pass 0: Shortens code sequences for LUI/CALL/TPREL/PCREL relocs and
-	   deletes the obsolete bytes.
-   Pass 1: Which cannot be disabled, handles code alignment directives.  */
+typedef struct riscv_relax_pass
+{
+  const char *name;
+
+  /* Whether the pass still runs when target specific optimizations are
+     disabled.  */
+  bool required;
+
+  /* Decide how to relax RELOCS[*I].  Set *FUNC to the relax function, or
+     leave it NULL to skip the reloc.  May step *I over a paired
+     R_RISCV_RELAX.  Return false on error.  A NULL SELECT skips the
+     relocation scan; the layout pass only recomputes addresses, while
+     the JVT planning pass operates on previously recorded groups.  */
+  bool (*select) (bfd *, asection *, struct bfd_link_info *,
+		  Elf_Internal_Rela *, unsigned int *, relax_func_t *);
+
+  /* If non-NULL, called after all relocs of a section are scanned.  */
+  void (*finish_section) (riscv_pcgp_relocs *);
+
+  /* If non-NULL, called once the pass is done with all sections.  */
+  void (*finish) (void);
+} riscv_relax_pass;
+
+/* If RELOCS[*I] is paired with R_RISCV_RELAX, step *I over the
+   R_RISCV_RELAX and return true.  */
+
+static bool
+riscv_relax_skip_paired_relax (asection *sec, Elf_Internal_Rela *relocs,
+			       unsigned int *i)
+{
+  Elf_Internal_Rela *rel = relocs + *i;
+
+  if (*i == sec->reloc_count - 1
+      || ELFNN_R_TYPE ((rel + 1)->r_info) != R_RISCV_RELAX
+      || rel->r_offset != (rel + 1)->r_offset)
+    return false;
+
+  ++*i;
+  return true;
+}
+
+/* Shorten code sequences for LUI/CALL/TPREL/PCREL relocs and delete the
+   obsolete bytes.  */
+
+static bool
+riscv_relax_select_shorten (bfd *abfd ATTRIBUTE_UNUSED, asection *sec,
+			    struct bfd_link_info *info,
+			    Elf_Internal_Rela *relocs, unsigned int *i,
+			    relax_func_t *func)
+{
+  int type = ELFNN_R_TYPE (relocs[*i].r_info);
+  relax_func_t f;
+
+  if (type == R_RISCV_CALL
+      || type == R_RISCV_CALL_PLT)
+    f = _bfd_riscv_relax_call;
+  else if (type == R_RISCV_HI20
+	   || type == R_RISCV_LO12_I
+	   || type == R_RISCV_LO12_S)
+    f = _bfd_riscv_relax_lui;
+  else if (type == R_RISCV_TPREL_HI20
+	   || type == R_RISCV_TPREL_ADD
+	   || type == R_RISCV_TPREL_LO12_I
+	   || type == R_RISCV_TPREL_LO12_S)
+    f = _bfd_riscv_relax_tls_le;
+  else if (bfd_link_executable (info)
+	   && (type == R_RISCV_TLSDESC_HI20
+	       || type == R_RISCV_TLSDESC_LOAD_LO12
+	       || type == R_RISCV_TLSDESC_ADD_LO12
+	       || type == R_RISCV_TLSDESC_CALL))
+    f = _bfd_riscv_relax_tlsdesc;
+  else if (!bfd_link_pic (info)
+	   && (type == R_RISCV_PCREL_HI20
+	       || type == R_RISCV_PCREL_LO12_I
+	       || type == R_RISCV_PCREL_LO12_S))
+    f = _bfd_riscv_relax_pc;
+  else if (type == R_RISCV_JAL)
+    f = _bfd_riscv_relax_jal;
+  else
+    return true;
+
+  /* Only relax this reloc if it is paired with R_RISCV_RELAX.  */
+  if (!riscv_relax_skip_paired_relax (sec, relocs, i))
+    return true;
+
+  riscv_relax_delete_bytes = _riscv_relax_delete_piecewise;
+  *func = f;
+  return true;
+}
+
+/* Record candidates after the first ordinary shortening pass.  Some
+   transfers between input sections await the final table placement.
+   Recording does not change any section sizes.  */
+
+static bool
+riscv_relax_select_jvt_record (bfd *abfd ATTRIBUTE_UNUSED, asection *sec,
+			       struct bfd_link_info *info,
+			       Elf_Internal_Rela *relocs, unsigned int *i,
+			       relax_func_t *func)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  int type = ELFNN_R_TYPE (relocs[*i].r_info);
+
+  /* Data-segment layout may scan the input sections again without advancing
+     relax_trip.  Do not count the same relocation twice.  */
+  if (info->relax_trip != 0 || *htab->data_segment_phase != 0
+      || (htab->jvt_htab != NULL && htab->jvt_htab->selection_done))
+    return true;
+
+  if (type != R_RISCV_CALL && type != R_RISCV_CALL_PLT
+      && type != R_RISCV_JAL)
+    return true;
+  if (!riscv_relax_skip_paired_relax (sec, relocs, i))
+    return true;
+  if (!riscv_ensure_jvt_htab (htab))
+    return false;
+
+  *func = _bfd_riscv_jvt_record;
+  return true;
+}
+
+/* Select once, even if GC removed the last section with relocations.
+   The planner operates on the recorded groups, not on a relocation.  */
+
+static bool
+riscv_relax_jvt_plan (struct bfd_link_info *info)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  riscv_jvt_htab_t *jvt_htab = htab->jvt_htab;
+  riscv_jvt_args args = {jvt_htab, 0, 0};
+
+  if (jvt_htab == NULL || jvt_htab->selection_done
+      || jvt_htab->jvt_sec == NULL || discarded_section (jvt_htab->jvt_sec))
+    return true;
+  if (!riscv_jvt_profiling (jvt_htab, &args))
+    return false;
+  if (jvt_htab->end_idx > 0
+      && (!bfd_set_section_alignment (jvt_htab->jvt_sec, 6)
+	  || !bfd_set_section_size (jvt_htab->jvt_sec,
+				    (bfd_size_type) jvt_htab->end_idx
+				    * RISCV_ELF_WORD_BYTES)))
+    return false;
+
+  jvt_htab->selection_done = true;
+  htab->max_alignment = htab->max_alignment_for_gp = (bfd_vma) -1;
+  return true;
+}
+
+/* Rewrite the selected sites.  A rewritten relocation has TABLE_JUMP type,
+   so further sizing trips cannot rewrite it a second time.  */
+
+static bool
+riscv_relax_select_jvt_rewrite (bfd *abfd ATTRIBUTE_UNUSED, asection *sec,
+				struct bfd_link_info *info,
+				Elf_Internal_Rela *relocs, unsigned int *i,
+				relax_func_t *func)
+{
+  riscv_jvt_htab_t *jvt_htab = riscv_elf_hash_table (info)->jvt_htab;
+  int type = ELFNN_R_TYPE (relocs[*i].r_info);
+
+  if (jvt_htab == NULL || !jvt_htab->selection_done
+      || jvt_htab->end_idx <= 0)
+    return true;
+  if (type != R_RISCV_CALL && type != R_RISCV_CALL_PLT
+      && type != R_RISCV_JAL)
+    return true;
+  if (!riscv_relax_skip_paired_relax (sec, relocs, i))
+    return true;
+
+  riscv_relax_delete_bytes = _riscv_relax_delete_immediate;
+  *func = _bfd_riscv_jvt_mark;
+  return true;
+}
+
+/* Handle code alignment directives.  */
+
+static bool
+riscv_relax_select_align (bfd *abfd ATTRIBUTE_UNUSED,
+			  asection *sec ATTRIBUTE_UNUSED,
+			  struct bfd_link_info *info ATTRIBUTE_UNUSED,
+			  Elf_Internal_Rela *relocs, unsigned int *i,
+			  relax_func_t *func)
+{
+  if (ELFNN_R_TYPE (relocs[*i].r_info) != R_RISCV_ALIGN)
+    return true;
+
+  riscv_relax_delete_bytes = _riscv_relax_delete_immediate;
+  *func = _bfd_riscv_relax_align;
+  return true;
+}
+
+/* No-op pass to recalculate output section VMAs (e.g. after .eh_frame
+   edits or SIZEOF_HEADERS changes) before shortening instructions.  */
+static const riscv_relax_pass riscv_relax_pass_layout =
+  { "layout", false, NULL, NULL, NULL };
+
+static const riscv_relax_pass riscv_relax_pass_shorten =
+  { "shorten", false, riscv_relax_select_shorten, NULL, NULL };
+
+static const riscv_relax_pass riscv_relax_pass_jvt_record =
+  { "zcmt-record", false, riscv_relax_select_jvt_record, NULL, NULL };
+
+static const riscv_relax_pass riscv_relax_pass_jvt_plan =
+  { "zcmt-plan", false, NULL, NULL, NULL };
+
+static const riscv_relax_pass riscv_relax_pass_jvt_rewrite =
+  { "zcmt-rewrite", false, riscv_relax_select_jvt_rewrite, NULL, NULL };
+
+static const riscv_relax_pass riscv_relax_pass_align =
+  { "align", true, riscv_relax_select_align, NULL, NULL };
+
+static void
+riscv_add_relax_pass (struct riscv_elf_link_hash_table *htab,
+		      const riscv_relax_pass *pass)
+{
+  BFD_ASSERT (htab->num_relax_passes < RISCV_MAX_RELAX_PASSES);
+  htab->relax_passes[htab->num_relax_passes++] = pass;
+}
+
+/* Run the FINISH hook of the pass that ran last, if any.  */
+
+static void
+riscv_finish_relax_pass (struct riscv_elf_link_hash_table *htab)
+{
+  int cur = htab->cur_relax_pass;
+
+  if (cur >= 0 && htab->relax_passes[cur]->finish != NULL)
+    htab->relax_passes[cur]->finish ();
+  htab->cur_relax_pass = -1;
+}
+
+/* Choose the relax passes for this link.  The linker calls this before
+   relaxation starts, after the input attributes are merged into the
+   output.  Return the
+   number of passes, which the linker stores in info->relax_pass.  */
+
+unsigned int
+bfd_elfNN_riscv_init_relax_passes (struct bfd_link_info *info)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+
+  htab->num_relax_passes = 0;
+  htab->cur_relax_pass = -1;
+
+  riscv_add_relax_pass (htab, &riscv_relax_pass_layout);
+  riscv_add_relax_pass (htab, &riscv_relax_pass_shorten);
+  if (riscv_use_jvt (info))
+    {
+      riscv_add_relax_pass (htab, &riscv_relax_pass_jvt_record);
+      riscv_add_relax_pass (htab, &riscv_relax_pass_jvt_plan);
+      riscv_add_relax_pass (htab, &riscv_relax_pass_jvt_rewrite);
+      /* Revisit range-dependent choices with the actual table, after
+	 rewriting has reached its fixed point but before final alignment.  */
+      riscv_add_relax_pass (htab, &riscv_relax_pass_shorten);
+    }
+  riscv_add_relax_pass (htab, &riscv_relax_pass_align);
+
+  return htab->num_relax_passes;
+}
+
+/* Return true if SEC has an R_RISCV_TPREL_LO12_I/S without
+   R_RISCV_RELAX, for the same symbol and addend as REL, or for any
+   symbol if REL is NULL.  Matching is by symbol, not by sequence, so
+   other relaxable sequences for the same symbol are kept too.  */
+
+static bool
+riscv_tls_le_has_unrelaxable_lo (asection *sec, Elf_Internal_Rela *relocs,
+				 Elf_Internal_Rela *rel)
+{
+  for (unsigned int i = 0; i < sec->reloc_count; i++)
+    {
+      Elf_Internal_Rela *r = relocs + i;
+      int type = ELFNN_R_TYPE (r->r_info);
+
+      if ((type == R_RISCV_TPREL_LO12_I || type == R_RISCV_TPREL_LO12_S)
+	  && (rel == NULL
+	      || (ELFNN_R_SYM (r->r_info) == ELFNN_R_SYM (rel->r_info)
+		  && r->r_addend == rel->r_addend)))
+	{
+	  unsigned int j = i;
+	  if (!riscv_relax_skip_paired_relax (sec, relocs, &j))
+	    return true;
+	}
+    }
+  return false;
+}
+
+/* Relax a section, using the pass that info->relax_pass selects.  */
 
 static bool
 _bfd_riscv_relax_section (bfd *abfd, asection *sec,
@@ -4928,20 +7216,39 @@ _bfd_riscv_relax_section (bfd *abfd, asection *sec,
   unsigned int i;
   bfd_vma max_alignment, reserve_size = 0;
   riscv_pcgp_relocs pcgp_relocs;
+  const riscv_relax_pass *pass;
   static asection *first_section = NULL;
+  bool tls_le_unpaired_lo;
 
   *again = false;
 
+  if ((unsigned int) info->relax_pass >= htab->num_relax_passes)
+    return true;
+
+  /* Run the FINISH hook of the previous pass once a new pass starts.  */
+  if (htab->cur_relax_pass != info->relax_pass)
+    {
+      riscv_finish_relax_pass (htab);
+      htab->cur_relax_pass = info->relax_pass;
+    }
+  pass = htab->relax_passes[info->relax_pass];
+
   if (bfd_link_relocatable (info)
-      || sec->sec_flg0
-      || sec->reloc_count == 0
-      || (sec->flags & SEC_RELOC) == 0
-      || (sec->flags & SEC_HAS_CONTENTS) == 0
       || (info->disable_target_specific_optimizations
-	  && info->relax_pass == 0)
+	  && !pass->required)
       /* The exp_seg_relro_adjust is enum phase_enum (0x4),
 	 and defined in ld/ldexp.h.  */
-      || *(htab->data_segment_phase) == 4)
+      || *(htab->data_segment_phase) == 4
+      /* It's not safe to do relaxations when relr are updating the section
+	 layouts.  */
+      || htab->layout_mutating_for_relr)
+    return true;
+
+  if (pass == &riscv_relax_pass_jvt_plan)
+    return riscv_relax_jvt_plan (info);
+
+  if (pass->select == NULL || sec->sec_flg0 || sec->reloc_count == 0
+      || (sec->flags & SEC_RELOC) == 0 || (sec->flags & SEC_HAS_CONTENTS) == 0)
     return true;
 
   /* Record the first relax section, so that we can reset the
@@ -4969,59 +7276,35 @@ _bfd_riscv_relax_section (bfd *abfd, asection *sec,
       htab->max_alignment = max_alignment;
     }
 
+  /* Unrelaxable TPREL_LO12 relocs are rare; check for them once.  */
+  tls_le_unpaired_lo
+    = riscv_tls_le_has_unrelaxable_lo (sec, relocs, NULL);
+
   /* Examine and consider relaxing each reloc.  */
   for (i = 0; i < sec->reloc_count; i++)
     {
+      struct elf_link_hash_entry *h = NULL;
       asection *sym_sec;
       Elf_Internal_Rela *rel = relocs + i;
       relax_func_t relax_func;
-      int type = ELFNN_R_TYPE (rel->r_info);
       bfd_vma symval;
       char symtype;
       bool undefined_weak = false;
 
       relax_func = NULL;
       riscv_relax_delete_bytes = NULL;
-      if (info->relax_pass == 0)
-	{
-	  if (type == R_RISCV_CALL
-	      || type == R_RISCV_CALL_PLT)
-	    relax_func = _bfd_riscv_relax_call;
-	  else if (type == R_RISCV_HI20
-		   || type == R_RISCV_LO12_I
-		   || type == R_RISCV_LO12_S)
-	    relax_func = _bfd_riscv_relax_lui;
-	  else if (type == R_RISCV_TPREL_HI20
-		   || type == R_RISCV_TPREL_ADD
-		   || type == R_RISCV_TPREL_LO12_I
-		   || type == R_RISCV_TPREL_LO12_S)
-	    relax_func = _bfd_riscv_relax_tls_le;
-	  else if (!bfd_link_pic (info)
-		   && (type == R_RISCV_PCREL_HI20
-		       || type == R_RISCV_PCREL_LO12_I
-		       || type == R_RISCV_PCREL_LO12_S))
-	    relax_func = _bfd_riscv_relax_pc;
-	  else if (type == R_RISCV_JAL)
-	    relax_func = _bfd_riscv_relax_jal;
-	  else
-	    continue;
-	  riscv_relax_delete_bytes = _riscv_relax_delete_piecewise;
+      if (!pass->select (abfd, sec, info, relocs, &i, &relax_func))
+	goto fail;
+      if (relax_func == NULL)
+	continue;
 
-	  /* Only relax this reloc if it is paired with R_RISCV_RELAX.  */
-	  if (i == sec->reloc_count - 1
-	      || ELFNN_R_TYPE ((rel + 1)->r_info) != R_RISCV_RELAX
-	      || rel->r_offset != (rel + 1)->r_offset)
-	    continue;
-
-	  /* Skip over the R_RISCV_RELAX.  */
-	  i++;
-	}
-      else if (info->relax_pass == 1 && type == R_RISCV_ALIGN)
-	{
-	  relax_func = _bfd_riscv_relax_align;
-	  riscv_relax_delete_bytes = _riscv_relax_delete_immediate;
-	}
-      else
+      /* Keep the lui/add if a TPREL_LO12 for the same symbol is not
+	 relaxable, since it still uses their result.  */
+      if (relax_func == _bfd_riscv_relax_tls_le
+	  && tls_le_unpaired_lo
+	  && (ELFNN_R_TYPE (rel->r_info) == R_RISCV_TPREL_HI20
+	      || ELFNN_R_TYPE (rel->r_info) == R_RISCV_TPREL_ADD)
+	  && riscv_tls_le_has_unrelaxable_lo (sec, relocs, rel))
 	continue;
 
       data->relocs = relocs;
@@ -5059,8 +7342,15 @@ _bfd_riscv_relax_section (bfd *abfd, asection *sec,
 	    sym_sec = sec, symval = rel->r_offset;
 	  else
 	    {
-	      BFD_ASSERT (isym->st_shndx < elf_numsections (abfd));
-	      sym_sec = elf_elfsections (abfd)[isym->st_shndx]->bfd_section;
+	      if (isym->st_shndx == SHN_ABS)
+		sym_sec = bfd_abs_section_ptr;
+	      else
+		{
+		  sym_sec = bfd_section_from_elf_index (abfd, isym->st_shndx);
+		  /* Do not relax against a bad or reserved section index.  */
+		  if (sym_sec == NULL)
+		    continue;
+		}
 #if 0
 	      /* The purpose of this code is unknown.  It breaks linker scripts
 		 for embedded development that place sections at address zero.
@@ -5076,7 +7366,7 @@ _bfd_riscv_relax_section (bfd *abfd, asection *sec,
       else
 	{
 	  unsigned long indx;
-	  struct elf_link_hash_entry *h;
+	  bool jvt_base_undefweak;
 
 	  indx = ELFNN_R_SYM (rel->r_info) - symtab_hdr->sh_info;
 	  h = elf_sym_hashes (abfd)[indx];
@@ -5089,10 +7379,23 @@ _bfd_riscv_relax_section (bfd *abfd, asection *sec,
 	  if (h != NULL && h->type == STT_GNU_IFUNC)
 	    continue;
 
+	  /* A weak reference to the linker-owned JVT base is not necessarily
+	     zero: final linking defines it if Zcmt selection creates a table.
+	     Keep its address materialization intact until that decision is
+	     known.  Ordinary weak-symbol relaxation is unchanged when Zcmt
+	     relaxation is disabled.  */
+	  jvt_base_undefweak
+	    = (h->root.type == bfd_link_hash_undefweak
+	       && riscv_use_jvt (info)
+	       && h->root.root.string != NULL
+	       && strcmp (h->root.root.string,
+			  RISCV_TABLE_JUMP_BASE_SYMBOL) == 0);
+
 	  /* Maybe we should check UNDEFWEAK_NO_DYNAMIC_RELOC here?  But that
 	     will break the undefweak relaxation testcases, so just make sure
 	     we won't do relaxations for linker_def symbols in short-term.  */
 	  if (h->root.type == bfd_link_hash_undefweak
+	      && !jvt_base_undefweak
 	      /* The linker_def symbol like __ehdr_start that may be undefweak
 		 for now, but will be guaranteed to be defined later.  */
 	      && !h->root.linker_def
@@ -5135,6 +7438,15 @@ _bfd_riscv_relax_section (bfd *abfd, asection *sec,
 	      symval = h->root.u.def.value;
 	      sym_sec = h->root.u.def.section;
 	    }
+	  else if (relax_func == _bfd_riscv_relax_tlsdesc)
+	    {
+	      /* The symbol is not defined in a regular object, e.g. it comes
+		 from a shared library.  TLSDESC relaxation does not use its
+		 value, but must still run, since check_relocs has already
+		 picked IE for it.  */
+	      symval = 0;
+	      sym_sec = bfd_und_section_ptr;
+	    }
 	  else
 	    continue;
 
@@ -5176,11 +7488,39 @@ _bfd_riscv_relax_section (bfd *abfd, asection *sec,
 
       symval += sec_addr (sym_sec);
 
-      if (!relax_func (abfd, sec, sym_sec, info, rel, symval,
+      /* Inserting a JVT cannot separate two positions in one input.
+	 But even a small table can move one endpoint across an arbitrarily
+	 large ALIGN in the script, including inside a single output.
+	 Leave inter-input jumps and address-based shortenings for the
+	 ordinary pass after the table has been laid out.  */
+      if (pass == &riscv_relax_pass_shorten && riscv_jvt_layout_pending (info)
+	  && (((relax_func == _bfd_riscv_relax_call
+		|| relax_func == _bfd_riscv_relax_jal) && sec != sym_sec)
+	      || relax_func == _bfd_riscv_relax_pc
+	      || relax_func == _bfd_riscv_relax_lui
+	      || relax_func == _bfd_riscv_relax_tls_le))
+	{
+	  if (info->relax_trip == 0 && *htab->data_segment_phase == 0)
+	    {
+	      /* Count a CALL pair at six bytes, a JAL at two and a possible
+		 data-instruction deletion at four.  Some will not shorten or
+		 lie outside the span.  Overcounting merely lowers the score.  */
+	      bfd_vma n = (relax_func == _bfd_riscv_relax_call ? 6
+			   : relax_func == _bfd_riscv_relax_jal ? 2 : 4);
+	      bfd_vma *total = &htab->jvt_htab->deferred_bytes;
+	      *total = *total > (bfd_vma) -1 - n ? (bfd_vma) -1 : *total + n;
+	    }
+	  continue;
+	}
+
+      if (!relax_func (abfd, sec, sym_sec, info, h, rel, symval,
 		       max_alignment, reserve_size, again,
 		       &pcgp_relocs, undefined_weak))
 	goto fail;
     }
+
+  if (pass->finish_section != NULL)
+    pass->finish_section (&pcgp_relocs);
 
   /* Resolve R_RISCV_DELETE relocations.  */
   if (!riscv_relax_resolve_delete_relocs (abfd, sec, info, relocs))
@@ -5385,6 +7725,36 @@ riscv_elf_obj_attrs_arg_type (obj_attr_tag_t tag)
   return (tag & 1) != 0 ? ATTR_TYPE_FLAG_STR_VAL : ATTR_TYPE_FLAG_INT_VAL;
 }
 
+static bool
+riscv_final_link (bfd *abfd, struct bfd_link_info *info)
+{
+  struct riscv_elf_link_hash_table *htab = riscv_elf_hash_table (info);
+  riscv_jvt_htab_t *jvt_htab = htab->jvt_htab;
+
+  if (riscv_use_jvt (info)
+      && !riscv_define_jvt_base_symbol (abfd, info))
+    return false;
+
+  if (!_bfd_elf_final_link (abfd, info))
+    return false;
+
+  if (riscv_use_jvt (info)
+      && jvt_htab != NULL
+      && jvt_htab->jvt_sec != NULL
+      && jvt_htab->jvt_sec->size != 0
+      && (jvt_htab->jvt_sec->flags & SEC_EXCLUDE) == 0)
+    {
+      asection *sec = jvt_htab->jvt_sec;
+      asection *out_sec = sec->output_section;
+
+      if (!bfd_set_section_contents (abfd, out_sec, jvt_htab->jvt_addrs,
+				     (file_ptr) sec->output_offset, sec->size))
+	return false;
+    }
+
+  return true;
+}
+
 /* Do not choose mapping symbols as a function name.  */
 
 static bfd_size_type
@@ -5416,9 +7786,12 @@ riscv_elf_is_target_special_symbol (bfd *abfd, asymbol *sym)
 
 static int
 riscv_elf_additional_program_headers (bfd *abfd,
-				      struct bfd_link_info *info ATTRIBUTE_UNUSED)
+				      struct bfd_link_info *info)
 {
   int ret = 0;
+
+  if (info == NULL)
+    return 0;
 
   /* See if we need a PT_RISCV_ATTRIBUTES segment.  */
   if (bfd_get_section_by_name (abfd, RISCV_ATTRIBUTES_SECTION_NAME))
@@ -5429,11 +7802,14 @@ riscv_elf_additional_program_headers (bfd *abfd,
 
 static bool
 riscv_elf_modify_segment_map (bfd *abfd,
-			      struct bfd_link_info *info ATTRIBUTE_UNUSED)
+			      struct bfd_link_info *info)
 {
   asection *s;
   struct elf_segment_map *m, **pm;
   size_t amt;
+
+  if (info == NULL)
+    return true;
 
   /* If there is a .riscv.attributes section, we need a PT_RISCV_ATTRIBUTES
      segment.  */
@@ -5493,6 +7869,64 @@ riscv_elf_merge_symbol_attribute (struct elf_link_hash_entry *h,
     h->other |= STO_RISCV_VARIANT_CC;
 }
 
+/* Report ABFD for not having PROPERTY, as requested by -z OPTION.  */
+
+static void
+riscv_report_missing_cfi_property (struct bfd_link_info *info, bfd *abfd,
+				   riscv_report_policy report,
+				   const char *option, const char *property)
+{
+  if (report == RISCV_REPORT_ERROR)
+    info->callbacks->einfo (_("%X%pB: error: -z %s: file does not have "
+			      "%s property\n"), abfd, option, property);
+  else if (report == RISCV_REPORT_WARNING)
+    info->callbacks->einfo (_("%pB: warning: -z %s: file does not have "
+			      "%s property\n"), abfd, option, property);
+}
+
+/* Report each input without the CFI properties for -z zicfilp-*-report=
+   and -z zicfiss-report=.  This must run before the properties are
+   merged, since the merge adds the forced properties to one of the
+   inputs.  */
+
+static void
+riscv_report_missing_cfi_properties (struct bfd_link_info *info)
+{
+  struct _bfd_riscv_elf_obj_tdata *tdata
+    = _bfd_riscv_elf_tdata (info->output_bfd);
+  bfd *abfd;
+
+  if (tdata->zicfilp_unlabeled_report == RISCV_REPORT_NONE
+      && tdata->zicfiss_report == RISCV_REPORT_NONE)
+    return;
+
+  /* Only check the inputs whose properties get merged.  */
+  for (abfd = info->input_bfds; abfd != NULL; abfd = abfd->link.next)
+    {
+      if (bfd_get_flavour (abfd) != bfd_target_elf_flavour
+	  || (abfd->flags & (DYNAMIC | BFD_PLUGIN | BFD_LINKER_CREATED)) != 0
+	  || bfd_count_sections (abfd) == 0
+	  || elf_elfheader (abfd)->e_machine != EM_RISCV)
+	continue;
+
+      elf_property_list *p
+	= _bfd_elf_find_property (elf_properties (abfd),
+				  GNU_PROPERTY_RISCV_FEATURE_1_AND, NULL);
+      uint32_t number = p != NULL ? p->property.u.number : 0;
+
+      if (!(number & GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED))
+	riscv_report_missing_cfi_property
+	  (info, abfd, tdata->zicfilp_unlabeled_report,
+	   "zicfilp-unlabeled-report",
+	   "GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED");
+
+      if (!(number & GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS))
+	riscv_report_missing_cfi_property
+	  (info, abfd, tdata->zicfiss_report, "zicfiss-report",
+	   "GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS");
+    }
+}
+
 /* Implement elf_backend_setup_gnu_properties for RISC-V.  It serves as a
    wrapper function for _bfd_riscv_elf_link_setup_gnu_properties to account
    for the effect of GNU properties of the output_bfd.  */
@@ -5501,6 +7935,8 @@ static bfd *
 elfNN_riscv_link_setup_gnu_properties (struct bfd_link_info *info)
 {
   uint32_t and_prop = _bfd_riscv_elf_tdata (info->output_bfd)->gnu_and_prop;
+
+  riscv_report_missing_cfi_properties (info);
 
   bfd *pbfd = _bfd_riscv_elf_link_setup_gnu_properties (info, &and_prop);
 
@@ -5513,6 +7949,33 @@ elfNN_riscv_link_setup_gnu_properties (struct bfd_link_info *info)
 		    _bfd_riscv_elf_tdata (info->output_bfd)->plt_type);
 
   return pbfd;
+}
+
+/* Implement elf_backend_fixup_gnu_properties for RISC-V.  Clear the
+   bits turned off by -z zicfilp=never and -z zicfiss=never after the
+   properties are merged.  */
+
+static void
+elfNN_riscv_link_fixup_gnu_properties (struct bfd_link_info *info,
+				       elf_property_list **listp)
+{
+  uint32_t never = _bfd_riscv_elf_tdata (info->output_bfd)->gnu_and_prop_never;
+  elf_property_list *p;
+
+  if (never == 0)
+    return;
+
+  for (; (p = *listp) != NULL; listp = &p->next)
+    if (p->property.pr_type == GNU_PROPERTY_RISCV_FEATURE_1_AND
+	&& p->property.pr_kind == property_number)
+      {
+	p->property.u.number &= ~never;
+	/* The generic code keeps an empty processor specific property,
+	   so remove it here.  */
+	if (p->property.u.number == 0)
+	  *listp = p->next;
+	break;
+      }
 }
 
 /* Implement elf_backend_merge_gnu_properties for RISC-V.  It serves as a
@@ -5550,6 +8013,8 @@ elfNN_riscv_merge_gnu_properties (struct bfd_link_info *info, bfd *abfd,
 #define bfd_elfNN_mkobject			elfNN_riscv_mkobject
 #define bfd_elfNN_get_synthetic_symtab		\
   elfNN_riscv_get_synthetic_symtab
+#define bfd_elfNN_new_section_hook		elfNN_riscv_new_section_hook
+#define bfd_elfNN_bfd_final_link		riscv_final_link
 
 #define elf_backend_reloc_type_class		riscv_reloc_type_class
 #define elf_backend_copy_indirect_symbol	riscv_elf_copy_indirect_symbol
@@ -5578,6 +8043,10 @@ elfNN_riscv_merge_gnu_properties (struct bfd_link_info *info, bfd *abfd,
   elfNN_riscv_link_setup_gnu_properties
 #define elf_backend_merge_gnu_properties	\
   elfNN_riscv_merge_gnu_properties
+#define elf_backend_fixup_gnu_properties	\
+  elfNN_riscv_link_fixup_gnu_properties
+#define elf_backend_size_relative_relocs	riscv_elf_size_relative_relocs
+#define elf_backend_finish_relative_relocs	riscv_elf_finish_relative_relocs
 
 #define elf_backend_can_gc_sections		1
 #define elf_backend_can_refcount		1

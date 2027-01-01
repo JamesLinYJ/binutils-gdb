@@ -1125,8 +1125,7 @@ _bfd_x86_elf_link_relax_section (bfd *abfd ATTRIBUTE_UNUSED,
 
   /* Load the relocations for this section.  */
   internal_relocs =
-    _bfd_elf_link_info_read_relocs (abfd, info, input_section, NULL,
-				    (Elf_Internal_Rela *) NULL,
+    _bfd_elf_link_info_read_relocs (abfd, info, input_section, NULL, NULL,
 				    info->keep_memory);
   if (internal_relocs == NULL)
     return false;
@@ -2050,6 +2049,9 @@ _bfd_elf_x86_size_relative_relocs (struct bfd_link_info *info,
 	  /* Remove the empty .relr.dyn sections now.  */
 	  if (!bfd_is_abs_section (htab->elf.srelrdyn->output_section))
 	    {
+	      /* Exclude it too, so that elf_modify_segment_map drops it
+		 from a segment map set up by PHDRS in a linker script.  */
+	      htab->elf.srelrdyn->output_section->flags |= SEC_EXCLUDE;
 	      bfd_section_list_remove
 		(info->output_bfd, htab->elf.srelrdyn->output_section);
 	      info->output_bfd->section_count--;
@@ -2180,7 +2182,7 @@ _bfd_elf_x86_valid_reloc_p (asection *input_section,
 			    struct elf_x86_link_hash_table *htab,
 			    const Elf_Internal_Rela *rel,
 			    struct elf_link_hash_entry *h,
-			    Elf_Internal_Sym *sym,
+			    const Elf_Internal_Sym *sym,
 			    Elf_Internal_Shdr *symtab_hdr,
 			    bool *no_dynreloc_p)
 {
@@ -3265,7 +3267,7 @@ _bfd_x86_elf_link_fixup_ifunc_symbol (struct bfd_link_info *info,
 void
 _bfd_x86_elf_link_report_relative_reloc
   (struct bfd_link_info *info, asection *asect,
-   struct elf_link_hash_entry *h, Elf_Internal_Sym *sym,
+   struct elf_link_hash_entry *h, const Elf_Internal_Sym *sym,
    const char *reloc_name, const void *reloc)
 {
   const char *name;
@@ -3303,7 +3305,7 @@ void
 _bfd_x86_elf_link_report_tls_transition_error
   (struct bfd_link_info *info, bfd *abfd, asection *asect,
    Elf_Internal_Shdr *symtab_hdr, struct elf_link_hash_entry *h,
-   Elf_Internal_Sym *sym, const Elf_Internal_Rela *rel,
+   const Elf_Internal_Sym *sym, const Elf_Internal_Rela *rel,
    const char *from_reloc_name, const char *to_reloc_name,
    enum elf_x86_tls_error_type tls_error)
 {
@@ -3387,7 +3389,7 @@ _bfd_x86_elf_link_report_tls_transition_error
 void
 _bfd_x86_elf_link_report_error
   (bfd *abfd, asection *sec, Elf_Internal_Shdr *symtab_hdr,
-   struct elf_link_hash_entry *h, Elf_Internal_Sym *sym,
+   struct elf_link_hash_entry *h, const Elf_Internal_Sym *sym,
    reloc_howto_type *howto, enum elf_x86_error_type type)
 {
   const char *name;
@@ -4834,7 +4836,7 @@ _bfd_x86_elf_link_setup_gnu_properties
 	 bed->dynamic_sec_flags | SEC_READONLY);
       if (sec == NULL
 	  || !bfd_set_section_alignment (sec, bed->s->log_file_align))
-	return false;
+	info->callbacks->fatal (_("%P: failed to create TLS relocation section\n"));
       htab->rel_tls_desc = sec;
 
       if (!info->no_ld_generated_unwind_info)
@@ -5028,7 +5030,10 @@ _bfd_elf_x86_copy_special_section_fields
 {
   /* Return false for Solaris binary to properly set the sh_info and
      sh_link fields of Solaris specific sections.  */
-  return elf_elfheader (ibfd)->e_ident[EI_OSABI] != ELFOSABI_SOLARIS;
+  if (elf_elfheader (ibfd)->e_ident[EI_OSABI] == ELFOSABI_SOLARIS)
+    return false;
+
+  return _bfd_elf_copy_special_section_fields (ibfd, obfd, isection, osection);
 }
 
 void

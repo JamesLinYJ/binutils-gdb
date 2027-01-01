@@ -119,18 +119,7 @@ struct riscv_csr_extra
      not this CSR is legal in the current -march context.  */
   enum riscv_csr_class csr_class;
 
-  /* CSR may have differnet numbers in the previous priv spec.  */
   unsigned address;
-
-  /* Record the CSR is defined/valid in which versions.  */
-  enum riscv_spec_class define_version;
-
-  /* Record the CSR is aborted/invalid from which versions.  If it isn't
-     aborted in the current version, then it should be PRIV_SPEC_CLASS_DRAFT.  */
-  enum riscv_spec_class abort_version;
-
-  /* The CSR may have more than one setting.  */
-  struct riscv_csr_extra *next;
 };
 
 /* This structure contains information about errors that occur within the
@@ -160,20 +149,9 @@ struct riscv_ip_error
 #define DEFAULT_RISCV_ARCH_WITH_EXT NULL
 #endif
 
-/* Need to sync the version with RISC-V compiler.  */
-#ifndef DEFAULT_RISCV_ISA_SPEC
-#define DEFAULT_RISCV_ISA_SPEC "20191213"
-#endif
-
-#ifndef DEFAULT_RISCV_PRIV_SPEC
-#define DEFAULT_RISCV_PRIV_SPEC "1.11"
-#endif
-
 static const char default_arch[] = DEFAULT_ARCH;
 static const char *default_arch_with_ext = DEFAULT_RISCV_ARCH_WITH_EXT;
 static const char *file_arch_str = NULL;
-static enum riscv_spec_class default_isa_spec = ISA_SPEC_CLASS_NONE;
-static enum riscv_spec_class default_priv_spec = PRIV_SPEC_CLASS_NONE;
 
 static unsigned xlen = 0; /* The width of an x-register.  */
 static unsigned abi_xlen = 0; /* The width of a pointer in the ABI.  */
@@ -198,70 +176,24 @@ static bool start_assemble = false;
 
 static bool probing_insn_operands;
 
-/* Set the default_isa_spec.  Return 0 if the spec isn't supported.
-   Otherwise, return 1.  */
+/* -misa-spec is deprecated, the default extension versions no longer
+   depend on it.  GCC passes -misa-spec=20191213 by default, so only warn
+   for the older specs.  Return 0 if the spec isn't known.  Otherwise,
+   return 1.  */
 
 static int
-riscv_set_default_isa_spec (const char *s)
+riscv_check_deprecated_isa_spec (const char *s)
 {
-  enum riscv_spec_class class = ISA_SPEC_CLASS_NONE;
-  RISCV_GET_ISA_SPEC_CLASS (s, class);
-  if (class == ISA_SPEC_CLASS_NONE)
-    {
-      as_bad ("unknown default ISA spec `%s' set by "
-	      "-misa-spec or --with-isa-spec", s);
-      return 0;
-    }
-  else
-    default_isa_spec = class;
-  return 1;
-}
-
-/* Set the default_priv_spec.  Find the privileged elf attributes when
-   the input string is NULL.  Return 0 if the spec isn't supported.
-   Otherwise, return 1.  */
-
-static int
-riscv_set_default_priv_spec (const char *s)
-{
-  enum riscv_spec_class class = PRIV_SPEC_CLASS_NONE;
-  unsigned major, minor, revision;
-  obj_attribute *attr;
-
-  RISCV_GET_PRIV_SPEC_CLASS (s, class);
-  if (class != PRIV_SPEC_CLASS_NONE
-      && class != PRIV_SPEC_CLASS_1P9P1)
-    {
-      default_priv_spec = class;
-      return 1;
-    }
-
-  if (s != NULL)
-    {
-      as_bad (_("unknown default privileged spec `%s' set by "
-		"-mpriv-spec or --with-priv-spec"), s);
-      return 0;
-    }
-
-  /* Set the default_priv_spec by the privileged elf attributes.  */
-  attr = elf_known_obj_attributes_proc (stdoutput);
-  major = (unsigned) attr[Tag_RISCV_priv_spec].i;
-  minor = (unsigned) attr[Tag_RISCV_priv_spec_minor].i;
-  revision = (unsigned) attr[Tag_RISCV_priv_spec_revision].i;
-  /* Version 0.0.0 is the default value and meningless.  */
-  if (major == 0 && minor == 0 && revision == 0)
+  if (strcmp (s, "20191213") == 0)
     return 1;
-
-  riscv_get_priv_spec_class_from_numbers (major, minor, revision, &class);
-  if (class != PRIV_SPEC_CLASS_NONE)
+  if (strcmp (s, "2.2") == 0 || strcmp (s, "20190608") == 0)
     {
-      default_priv_spec = class;
+      as_warn (_("-misa-spec=%s is deprecated and has no effect, the "
+		 "extension versions follow the 20191213 ISA spec; use "
+		 "binutils 2.47 or earlier to select another version"), s);
       return 1;
     }
-
-  /* Still can not find the privileged spec class.  */
-  as_bad (_("unknown default privileged spec `%d.%d.%d' set by "
-	    "privileged elf attributes"), major, minor, revision);
+  as_bad (_("unknown default ISA spec `%s' set by -misa-spec"), s);
   return 0;
 }
 
@@ -271,7 +203,8 @@ struct riscv_set_options
   int pic; /* Generate position-independent code.  */
   int rvc; /* Generate RVC code.  */
   int relax; /* Emit relocs the linker is allowed to relax.  */
-  int arch_attr; /* Emit architecture and privileged elf attributes.  */
+  int exact; /* Emit instructions without compression or relaxation.  */
+  int arch_attr; /* Emit architecture elf attribute.  */
   int csr_check; /* Enable the CSR checking.  */
 };
 
@@ -280,6 +213,7 @@ static struct riscv_set_options riscv_opts =
   0, /* pic */
   0, /* rvc */
   1, /* relax */
+  0, /* exact */
   DEFAULT_RISCV_ATTR, /* arch_attr */
   0, /* csr_check */
 };
@@ -324,7 +258,7 @@ static riscv_parse_subset_t riscv_rps_as =
 			   riscv_opts_stack is created or updated.  */
   as_bad,		/* error_handler.  */
   &xlen,		/* xlen.  */
-  &default_isa_spec,	/* isa_spec.  */
+  true,			/* use_default_version.  */
   true,			/* check_unknown_prefixed_ext.  */
 };
 
@@ -358,7 +292,7 @@ riscv_set_arch (const char *s)
     .subset_list = XCNEW (riscv_subset_list_t),
     .error_handler = as_bad,
     .xlen = &newxlen,
-    .isa_spec = &default_isa_spec,
+    .use_default_version = true,
     .check_unknown_prefixed_ext = true,
   };
 
@@ -487,22 +421,21 @@ const char FLT_CHARS[] = "rRsSfFdDxXpPhHbB";
 /* Indicate ELF attributes are explicitly set.  */
 static bool explicit_attr = false;
 
-/* Indicate CSR or priv instructions are explicitly used.  */
-static bool explicit_priv_attr = false;
-
 static char *expr_parse_end;
 
 /* Macros for encoding relaxation state for RVC branches and far jumps.  */
-#define RELAX_BRANCH_ENCODE(uncond, rvc, length)	\
+#define RELAX_BRANCH_ENCODE(uncond, rvc, length, exact)	\
   ((relax_substateT) 					\
    (0xc0000000						\
     | ((uncond) ? 1 : 0)				\
     | ((rvc) ? 2 : 0)					\
-    | ((length) << 2)))
+    | ((exact) ? 4 : 0)					\
+    | ((length) << 3)))
 #define RELAX_BRANCH_P(i) (((i) & 0xf0000000) == 0xc0000000)
-#define RELAX_BRANCH_LENGTH(i) (((i) >> 2) & 0xF)
+#define RELAX_BRANCH_LENGTH(i) (((i) >> 3) & 0xF)
 #define RELAX_BRANCH_RVC(i) (((i) & 2) != 0)
 #define RELAX_BRANCH_UNCOND(i) (((i) & 1) != 0)
+#define RELAX_BRANCH_EXACT(i) (((i) & 4) != 0)
 
 /* Is the given value a sign-extended 32-bit value?  */
 #define IS_SEXT_32BIT_NUM(x)						\
@@ -832,22 +765,25 @@ add_relaxed_insn (struct riscv_cl_insn *insn, int max_chars, int var,
 static unsigned
 relaxed_branch_length (fragS *fragp, asection *sec, int update)
 {
-  int jump, rvc, length = 8;
+  int jump, rvc, exact, length = 8;
 
   if (!fragp)
     return length;
 
   jump = RELAX_BRANCH_UNCOND (fragp->fr_subtype);
   rvc = RELAX_BRANCH_RVC (fragp->fr_subtype);
+  exact = RELAX_BRANCH_EXACT (fragp->fr_subtype);
   length = RELAX_BRANCH_LENGTH (fragp->fr_subtype);
 
   /* Assume jumps are in range; the linker will catch any that aren't.  */
   length = jump ? 4 : 8;
 
-  if (fragp->fr_symbol != NULL
-      && S_IS_DEFINED (fragp->fr_symbol)
-      && !S_IS_WEAK (fragp->fr_symbol)
-      && sec == S_GET_SEGMENT (fragp->fr_symbol))
+  if (exact)
+    length = rvc ? 2 : 4;
+  else if (fragp->fr_symbol != NULL
+	   && S_IS_DEFINED (fragp->fr_symbol)
+	   && !S_IS_WEAK (fragp->fr_symbol)
+	   && sec == S_GET_SEGMENT (fragp->fr_symbol))
     {
       offsetT val = S_GET_VALUE (fragp->fr_symbol) + fragp->fr_offset;
       bfd_vma rvc_range = jump ? RVC_JUMP_REACH : RVC_BRANCH_REACH;
@@ -862,7 +798,7 @@ relaxed_branch_length (fragS *fragp, asection *sec, int update)
     }
 
   if (update)
-    fragp->fr_subtype = RELAX_BRANCH_ENCODE (jump, rvc, length);
+    fragp->fr_subtype = RELAX_BRANCH_ENCODE (jump, rvc, length, exact);
 
   return length;
 }
@@ -1010,50 +946,22 @@ hash_reg_names (enum reg_class class, const char names[][NRC], unsigned n)
 static void
 riscv_init_csr_hash (const char *name,
 		     unsigned address,
-		     enum riscv_csr_class class,
-		     enum riscv_spec_class define_version,
-		     enum riscv_spec_class abort_version)
+		     enum riscv_csr_class class)
 {
-  struct riscv_csr_extra *entry, *pre_entry;
-  bool need_enrty = true;
-
-  pre_entry = NULL;
-  entry = str_hash_find (csr_extra_hash, name);
-  while (need_enrty && entry != NULL)
-    {
-      if (entry->csr_class == class
-	  && entry->address == address
-	  && entry->define_version == define_version
-	  && entry->abort_version == abort_version)
-	need_enrty = false;
-      pre_entry = entry;
-      entry = entry->next;
-    }
-
-  /* Duplicate CSR.  */
-  if (!need_enrty)
-    return;
+  struct riscv_csr_extra *entry;
 
   entry = notes_alloc (sizeof (*entry));
   entry->csr_class = class;
   entry->address = address;
-  entry->define_version = define_version;
-  entry->abort_version = abort_version;
-  entry->next = NULL;
-
-  if (pre_entry == NULL)
-    str_hash_insert (csr_extra_hash, name, entry, 0);
-  else
-    pre_entry->next = entry;
+  str_hash_insert (csr_extra_hash, name, entry, 0);
 }
 
-/* Return the CSR address after checking the ISA dependency and
-   the privileged spec version.
+/* Return the CSR address after checking the ISA dependency.
 
    There are one warning and two errors for CSR,
 
-   Invalid CSR: the CSR was defined, but isn't allowed for the current ISA
-   or the privileged spec, report warning only if -mcsr-check is set.
+   Invalid CSR: the CSR was defined, but isn't allowed for the current ISA,
+   report warning only if -mcsr-check is set.
    Unknown CSR: the CSR has never been defined, report error.
    Improper CSR: the CSR number over the range (> 0xfff), report error.  */
 
@@ -1061,9 +969,7 @@ static unsigned int
 riscv_csr_address (const char *csr_name,
 		   struct riscv_csr_extra *entry)
 {
-  struct riscv_csr_extra *saved_entry = entry;
   enum riscv_csr_class csr_class = entry->csr_class;
-  bool need_check_version = false;
   bool is_rv32_only = false;
   bool is_h_required = false;
   const char* extension = NULL;
@@ -1074,7 +980,6 @@ riscv_csr_address (const char *csr_name,
       is_rv32_only = true;
       /* Fall through.  */
     case CSR_CLASS_I:
-      need_check_version = true;
       extension = "i";
       break;
     case CSR_CLASS_H_32:
@@ -1114,7 +1019,6 @@ riscv_csr_address (const char *csr_name,
       is_rv32_only = true;
       /* Fall through.  */
     case CSR_CLASS_SMCNTRPMF:
-      need_check_version = true;
       extension = "smcntrpmf";
       break;
     case CSR_CLASS_SMRNMI:
@@ -1208,30 +1112,7 @@ riscv_csr_address (const char *csr_name,
 		 csr_name, extension);
     }
 
-  while (entry != NULL)
-    {
-      if (!need_check_version
-	  || (default_priv_spec >= entry->define_version
-	      && default_priv_spec < entry->abort_version))
-       {
-         /* Find the CSR according to the specific version.  */
-         return entry->address;
-       }
-      entry = entry->next;
-    }
-
-  /* Can not find the CSR address from the chosen privileged version,
-     so use the newly defined value.  */
-  if (riscv_opts.csr_check)
-    {
-      const char *priv_name = NULL;
-      RISCV_GET_PRIV_SPEC_NAME (priv_name, default_priv_spec);
-      if (priv_name != NULL)
-	as_warn (_("invalid CSR `%s' for the privileged spec `%s'"),
-		 csr_name, priv_name);
-    }
-
-  return saved_entry->address;
+  return entry->address;
 }
 
 /* Return -1 if the CSR has never been defined.  Otherwise, return
@@ -1359,129 +1240,62 @@ regno_to_reg_list (unsigned regno)
   return 0;
 }
 
-/* Parse register list, and return the last register by regno_to_reg_list.
-
-   If ABI register names are used (e.g. ra and s0), the register
-   list could be "{ra}", "{ra, s0}", "{ra, s0-sN}", where 0 < N < 10 or
-   N == 11.
-
-   If numeric register names are used (e.g. x1 and x8), the register list
-   could be "{x1}", "{x1,x8}", "{x1,x8-x9}", "{x1,x8-x9,x18}" and
-   "{x1,x8-x9,x18-xN}", where 19 < N < 25 or N == 27.
-
-   The numeric and ABI register names cannot be used at the same time.
-
-   TODO: Report errors for the following cases,
-   1. Too many registers in the list.
-   2. Cases which return 0.
-   3. Illegal formats, for example, {x1,x8-NULL,x18-x24/x18}, {x1-x2,x8}.  */
-
-static unsigned
-reglist_lookup_internal (char *reglist)
-{
-  unsigned regno = 0;
-  unsigned reg_list = 0;
-  char *regname[3][2] = {{NULL}};
-  char *save_tok, *save_subtok;
-  unsigned i, j;
-
-  char *token = strtok_r (reglist, ",", &save_tok);
-  for (i = 0; i < 3 && token != NULL;
-       token = strtok_r (NULL, ",", &save_tok), i++)
-    {
-      char *subtoken = strtok_r (token, "-", &save_subtok);
-      for (j = 0; j < 2 && subtoken != NULL;
-	   subtoken = strtok_r (NULL, "-", &save_subtok), j++)
-	regname[i][j] = subtoken;
-    }
-
-  bool reg1_numeric = false;
-  for (i = 0; i < 3; i++)
-    {
-      if (regname[i][0] == NULL)
-	continue;
-#define REG_TO_REG_LIST(NAME, NUM, LIST) \
-  (reg_lookup (&NAME, RCLASS_GPR, &NUM) && (LIST = regno_to_reg_list (NUM)))
-#define REG_NUMERIC(NAME) (NAME[0] == 'x')
-#define REG_CONFLICT(NAME, REG_NUMERIC) \
-  ((NAME[0] == 'x' && !REG_NUMERIC) || (NAME[0] != 'x' && REG_NUMERIC))
-      switch (i)
-	{
-	case 0:
-	  reg1_numeric = REG_NUMERIC (regname[i][0]);
-	  if (!REG_TO_REG_LIST (regname[i][0], regno, reg_list)
-	      || regno != X_RA)
-	    return 0;
-	  break;
-	case 1:
-	  if (REG_CONFLICT (regname[i][0], reg1_numeric)
-	      /* The second register should be s0 or its numeric names x8.  */
-	      || !REG_TO_REG_LIST (regname[i][0], regno, reg_list)
-	      || regno != X_S0)
-	    return 0;
-	  else if (regname[i][1] == NULL)
-	    return reg_list;
-
-	  if (REG_CONFLICT (regname[i][1], reg1_numeric)
-	      /* The third register is x9 if the numeric name is used.
-		 Otherwise, it could be any other sN register, where N > 0.  */
-	      || !REG_TO_REG_LIST (regname[i][1], regno, reg_list)
-	      || regno <= X_S0
-	      || (reg1_numeric && regno != X_S1))
-	    return 0;
-	  break;
-	case 2:
-	  /* Must use register numeric names.  */
-	  if (!reg1_numeric
-	      || !REG_NUMERIC (regname[i][0])
-	      /* The fourth register should be s2.  */
-	      || !REG_TO_REG_LIST (regname[i][0], regno, reg_list)
-	      || regno != X_S2)
-	    return 0;
-	  else if (regname[i][1] == NULL)
-	    return reg_list;
-
-	  if (!reg1_numeric
-	      || !REG_NUMERIC (regname[i][1])
-	      /* The fifth register could be any other sN register, where N > 1.  */
-	      || !REG_TO_REG_LIST (regname[i][1], regno, reg_list)
-	      || regno <= X_S2)
-	    return 0;
-	  break;
-	default:
-	  return 0;
-	}
-#undef REG_TO_REG_LIST
-#undef REG_NUMERIC
-#undef REG_CONFLICT
-    }
-  return reg_list;
-}
-
-/* Parse register list.  Return false if REG_LIST is zero, which is an
-   invalid value.  */
+/* Parse a Zcmp register list.  Its encoding is determined by the last
+   register, but all preceding registers and delimiters must match.
+   Leave the closing brace for the opcode operand parser.  */
 
 static bool
 reglist_lookup (char **s, unsigned *reg_list)
 {
-  *reg_list = 0;
-  char *reglist = xstrdup (*s);
-  if (reglist != NULL)
+  char *p = *s;
+  bool numeric = *p == 'x';
+  unsigned regno;
+
+  if (!reg_lookup (&p, RCLASS_GPR, &regno) || regno != X_RA)
+    return false;
+
+  /* Both forms can include s0 (x8), followed by a range ending at sN
+     for ABI names or at x9 for numeric names.  */
+  if (*p == ',')
     {
-      char *token = strtok (reglist, "}");
-      if (token != NULL)
+      ++p;
+      if ((*p == 'x') != numeric
+	  || !reg_lookup (&p, RCLASS_GPR, &regno) || regno != X_S0)
+	return false;
+
+      if (*p == '-')
 	{
-	  *s += strlen (token);
-	  *reg_list = reglist_lookup_internal (reglist);
-	}
-      else
-	{
-	  as_bad (_("cannot find `}' for cm.push/cm.pop"));
-	  *reg_list = 0;
+	  ++p;
+	  if ((*p == 'x') != numeric
+	      || !reg_lookup (&p, RCLASS_GPR, &regno)
+	      || regno <= X_S0 || (numeric && regno != X_S1))
+	    return false;
 	}
     }
-  free (reglist);
-  return *reg_list == 0 ? false : true;
+
+  /* The remaining numeric registers form a separate range starting at
+     x18, immediately after x8-x9 in the list.  */
+  if (numeric && regno == X_S1 && *p == ',')
+    {
+      ++p;
+      if (*p != 'x' || !reg_lookup (&p, RCLASS_GPR, &regno) || regno != X_S2)
+	return false;
+
+      if (*p == '-')
+	{
+	  ++p;
+	  if (*p != 'x' || !reg_lookup (&p, RCLASS_GPR, &regno)
+	      || regno <= X_S2)
+	    return false;
+	}
+    }
+
+  if (*p != '}')
+    return false;
+
+  *reg_list = regno_to_reg_list (regno);
+  *s = p;
+  return *reg_list != 0;
 }
 
 #define USE_BITS(mask,shift) (used_bits |= ((insn_t)(mask) << (shift)))
@@ -1536,6 +1350,7 @@ validate_riscv_insn (const struct riscv_opcode *opc, int length)
 	    case 't': USE_BITS (OP_MASK_CRS2S, OP_SH_CRS2S); break;
 	    case 'x': break; /* CRS2S, constrained to equal RD.  */
 	    case 'z': break; /* CRS2S, constrained to be x0.  */
+	    case 'r': break; /* Register constrained to be ra.  */
 	    case '>': /* CITYPE immediate, compressed shift.  */
 	    case 'u': /* CITYPE immediate, compressed lui.  */
 	    case 'v': /* CITYPE immediate, li to compressed lui.  */
@@ -1667,6 +1482,16 @@ validate_riscv_insn (const struct riscv_opcode *opc, int length)
 	      switch (*++oparg)
 		{
 		case 'f': used_bits |= ENCODE_STYPE_IMM (-1U); break;
+		default:
+		  goto unknown_validate_operand;
+		}
+	      break;
+	    case 'b':
+	      switch (*++oparg)
+		{
+		case 'i':
+		  USE_BITS (OP_MASK_RS2, OP_SH_RS2);
+		  break;
 		default:
 		  goto unknown_validate_operand;
 		}
@@ -1848,6 +1673,17 @@ validate_riscv_insn (const struct riscv_opcode *opc, int length)
 		  goto unknown_validate_operand;
 		}
 	      break;
+	    case 'w': /* Vendor-specific (Qinheng QingKe Xwchc) operands.  */
+	      switch (*++oparg)
+		{
+		case 'b': used_bits |= ENCODE_QK_C_UIMM5 (-1U); break;
+		case '6': used_bits |= ENCODE_QK_C_UIMM6_LSB0 (-1U); break;
+		case '4': used_bits |= ENCODE_QK_C_UIMM4 (-1U); break;
+		case '5': used_bits |= ENCODE_QK_C_UIMM5_LSB0 (-1U); break;
+		default:
+		  goto unknown_validate_operand;
+		}
+	      break;
 	    default:
 	      goto unknown_validate_operand;
 	    }
@@ -1999,10 +1835,10 @@ md_begin (void)
 
   /* Create and insert CSR hash tables.  */
   csr_extra_hash = str_htab_create ();
-#define DECLARE_CSR(name, num, class, define_version, abort_version) \
-  riscv_init_csr_hash (#name, num, class, define_version, abort_version);
-#define DECLARE_CSR_ALIAS(name, num, class, define_version, abort_version) \
-  DECLARE_CSR(name, num, class, define_version, abort_version);
+#define DECLARE_CSR(name, num, class) \
+  riscv_init_csr_hash (#name, num, class);
+#define DECLARE_CSR_ALIAS(name, num, class) \
+  DECLARE_CSR(name, num, class);
 #include "opcode/riscv-opc.h"
 #undef DECLARE_CSR
 
@@ -2069,7 +1905,8 @@ append_insn (struct riscv_cl_insn *ip, expressionS *address_expr,
 	    }
 
 	  add_relaxed_insn (ip, worst_case, best_case,
-			    RELAX_BRANCH_ENCODE (j, best_case == 2, worst_case),
+			    RELAX_BRANCH_ENCODE (j, best_case == 2, worst_case,
+						 riscv_opts.exact),
 			    address_expr->X_add_symbol,
 			    address_expr->X_add_number);
 	  return;
@@ -2086,6 +1923,9 @@ append_insn (struct riscv_cl_insn *ip, expressionS *address_expr,
 				  address_expr, false, reloc_type);
 
 	  ip->fixp->fx_tcbit = riscv_opts.relax;
+	  /* The linker may now change the size of this section.  */
+	  if (riscv_opts.relax)
+	    seg_info (now_seg)->tc_segment_info_data.last_relax = true;
 	  ip->fixp->tc_fix_data.source_macro = source_macro;
 	}
     }
@@ -2914,28 +2754,6 @@ riscv_csr_read_only_check (insn_t insn)
   return true;
 }
 
-/* Return true if it is a privileged instruction.  Otherwise, return false.
-
-   uret is actually a N-ext instruction.  So it is better to regard it as
-   an user instruction rather than the priv instruction.
-
-   hret is used to return from traps in H-mode.  H-mode is removed since
-   the v1.10 priv spec, but probably be added in the new hypervisor spec.
-   Therefore, hret should be controlled by the hypervisor spec rather than
-   priv spec in the future.
-
-   dret is defined in the debug spec, so it should be checked in the future,
-   too.  */
-
-static bool
-riscv_is_priv_insn (insn_t insn)
-{
-  return (((insn ^ MATCH_SRET) & MASK_SRET) == 0
-	  || ((insn ^ MATCH_MRET) & MASK_MRET) == 0
-	  || ((insn ^ MATCH_SFENCE_VMA) & MASK_SFENCE_VMA) == 0
-	  || ((insn ^ MATCH_WFI) & MASK_WFI) == 0);
-}
-
 static symbolS *deferred_sym_rootP;
 static symbolS *deferred_sym_lastP;
 /* Since symbols can't easily be freed, try to recycle ones which weren't
@@ -2985,6 +2803,10 @@ riscv_ip (char *str, struct riscv_cl_insn *ip, expressionS *imm_expr,
   for ( ; insn && insn->name && strcmp (insn->name, str) == 0; insn++)
     {
       if ((insn->xlen_requirement != 0) && (xlen != insn->xlen_requirement))
+	continue;
+
+      if (insn->pinfo != INSN_MACRO && riscv_opts.exact
+	  && (insn->pinfo & INSN_NON_EXACT))
 	continue;
 
       if (!riscv_multi_subset_supports (&riscv_rps_as, insn->insn_class))
@@ -3047,9 +2869,6 @@ riscv_ip (char *str, struct riscv_cl_insn *ip, expressionS *imm_expr,
 					 : insn->match) == 2
 		      && !riscv_opts.rvc)
 		    break;
-
-		  if (riscv_is_priv_insn (ip->insn_opcode))
-		    explicit_priv_attr = true;
 
 		  /* Check if we write a read-only CSR by the CSR
 		     instruction.  */
@@ -3128,6 +2947,11 @@ riscv_ip (char *str, struct riscv_cl_insn *ip, expressionS *imm_expr,
 		case 'z': /* RS2, constrained to equal x0.  */
 		  if (!reg_lookup (&asarg, RCLASS_GPR, &regno)
 		      || regno != 0)
+		    break;
+		  continue;
+		case 'r': /* Register constrained to equal ra.  */
+		  if (!reg_lookup (&asarg, RCLASS_GPR, &regno)
+		      || regno != X_RA)
 		    break;
 		  continue;
 		case '>': /* Shift amount, 0 - (XLEN-1).  */
@@ -3610,7 +3434,6 @@ riscv_ip (char *str, struct riscv_cl_insn *ip, expressionS *imm_expr,
 
 	    case 'E': /* Control register.  */
 	      insn_with_csr = true;
-	      explicit_priv_attr = true;
 	      if (reg_lookup (&asarg, RCLASS_CSR, &regno))
 		INSERT_OPERAND (CSR, *ip, regno);
 	      else
@@ -3984,7 +3807,28 @@ riscv_ip (char *str, struct riscv_cl_insn *ip, expressionS *imm_expr,
 		      goto unknown_riscv_ip_operand;
 		    }
 		  break;
-
+		case 'b':
+		  switch (*++oparg)
+		    {
+		    case 'i':
+		      my_getExpression (imm_expr, asarg, false);
+		      check_absolute_expr (ip, imm_expr, false);
+		      if (imm_expr->X_add_number > 31
+			  || imm_expr->X_add_number == 0
+			  || imm_expr->X_add_number < -1)
+			as_bad (_ ("improper beqi/bnei immediate value (%ld)"),
+				(long) imm_expr->X_add_number);
+		      unsigned encoded_value = imm_expr->X_add_number == -1
+						   ? 0
+						   : imm_expr->X_add_number;
+		      INSERT_OPERAND (RS2, *ip, encoded_value);
+		      imm_expr->X_op = O_absent;
+		      asarg = expr_parse_end;
+		      continue;
+		    default:
+		      goto unknown_riscv_ip_operand;
+		    }
+		  break;
 		case 'f':
 		  switch (*++oparg)
 		    {
@@ -4550,6 +4394,74 @@ riscv_ip (char *str, struct riscv_cl_insn *ip, expressionS *imm_expr,
 		      goto unknown_riscv_ip_operand;
 		    }
 		  break;
+		case 'w':
+		  /* Vendor-specific (Qinheng QingKe Xwchc) operands.  */
+		  switch (*++oparg)
+		    {
+		    case 'b':
+		      /* Xwb: uimm5 0-31.  */
+		      /* For qk.c.lbu and qk.c.sb.  */
+		      if (riscv_handle_implicit_zero_offset (imm_expr, asarg))
+			continue;
+		      if (my_getSmallExpression (imm_expr, imm_reloc, asarg, p)
+			  || imm_expr->X_op != O_constant)
+			break;
+		      {
+			valueT imm = imm_expr->X_add_number;
+			if (!VALID_QK_C_UIMM5 (imm))
+			  break;
+			ip->insn_opcode |= ENCODE_QK_C_UIMM5 (imm);
+			goto rvc_imm_done;
+		      }
+		    case '6':
+		      /* Xw6: uimm6_lsb0 0-62. Must be multiple of 2.  */
+		      /* For qk.c.lhu and qk.c.sh.  */
+		      if (riscv_handle_implicit_zero_offset (imm_expr, asarg))
+			continue;
+		      if (my_getSmallExpression (imm_expr, imm_reloc, asarg, p)
+			  || imm_expr->X_op != O_constant)
+			break;
+		      {
+			valueT imm = imm_expr->X_add_number;
+			if (!VALID_QK_C_UIMM6_LSB0 (imm))
+			  break;
+			ip->insn_opcode |= ENCODE_QK_C_UIMM6_LSB0 (imm);
+			goto rvc_imm_done;
+		      }
+		    case '4':
+		      /* Xw4: uimm4 0-15.  */
+		      /* For qk.c.lbusp and qk.c.sbsp.  */
+		      if (riscv_handle_implicit_zero_offset (imm_expr, asarg))
+			continue;
+		      if (my_getSmallExpression (imm_expr, imm_reloc, asarg, p)
+			  || imm_expr->X_op != O_constant)
+			break;
+		      {
+			valueT imm = imm_expr->X_add_number;
+			if (!VALID_QK_C_UIMM4 (imm))
+			  break;
+			ip->insn_opcode |= ENCODE_QK_C_UIMM4 (imm);
+			goto rvc_imm_done;
+		      }
+		    case '5':
+		      /* Xw5: uimm5_lsb0 0-30. Must be multiple of 2.  */
+		      /* For qk.c.lhusp and qk.c.shsp.  */
+		      if (riscv_handle_implicit_zero_offset (imm_expr, asarg))
+			continue;
+		      if (my_getSmallExpression (imm_expr, imm_reloc, asarg, p)
+			  || imm_expr->X_op != O_constant)
+			break;
+		      {
+			valueT imm = imm_expr->X_add_number;
+			if (!VALID_QK_C_UIMM5_LSB0 (imm))
+			  break;
+			ip->insn_opcode |= ENCODE_QK_C_UIMM5_LSB0 (imm);
+			goto rvc_imm_done;
+		      }
+		    default:
+		      goto unknown_riscv_ip_operand;
+		    }
+		  break;
 		default:
 		  goto unknown_riscv_ip_operand;
 		}
@@ -4660,16 +4572,13 @@ riscv_ip_hardcode (char *str,
   return NULL;
 }
 
-/* The architecture and privileged elf attributes should be set before
-   assembling.  */
-static bool
+/* The architecture elf attribute should be set before assembling.  */
+static void
 start_assembly (void)
 {
   start_assemble = true;
 
   riscv_set_abi_by_arch ();
-
-  return riscv_set_default_priv_spec (NULL);
 }
 
 void
@@ -4679,8 +4588,8 @@ md_assemble (char *str)
   expressionS imm_expr;
   bfd_reloc_code_real_type imm_reloc = BFD_RELOC_UNUSED;
 
-  if (!start_assemble && !start_assembly())
-    return;
+  if (!start_assemble)
+    start_assembly ();
 
   riscv_mapping_state (MAP_INSN, 0, false/* fr_align_code */);
 
@@ -4835,10 +4744,13 @@ md_parse_option (int c, const char *arg)
       break;
 
     case OPTION_MISA_SPEC:
-      return riscv_set_default_isa_spec (arg);
+      return riscv_check_deprecated_isa_spec (arg);
 
     case OPTION_MPRIV_SPEC:
-      return riscv_set_default_priv_spec (arg);
+      as_warn (_("-mpriv-spec is deprecated and has no effect, the "
+		 "privileged spec is always 1.13; use binutils 2.47 or "
+		 "earlier to select another version"));
+      break;
 
     case OPTION_BIG_ENDIAN:
       target_big_endian = 1;
@@ -4869,12 +4781,6 @@ riscv_after_parse_args (void)
       else
 	as_bad ("unknown default architecture `%s'", default_arch);
     }
-
-  /* Set default specs.  */
-  if (default_isa_spec == ISA_SPEC_CLASS_NONE)
-    riscv_set_default_isa_spec (DEFAULT_RISCV_ISA_SPEC);
-  if (default_priv_spec == PRIV_SPEC_CLASS_NONE)
-    riscv_set_default_priv_spec (DEFAULT_RISCV_PRIV_SPEC);
 
   riscv_set_arch (default_arch_with_ext);
 
@@ -5130,7 +5036,9 @@ md_apply_fix (fixS *fixP, valueT *valP, segT seg)
 	  bfd_vma target = S_GET_VALUE (fixP->fx_addsy) + *valP;
 	  bfd_vma delta = target - md_pcrel_from (fixP);
 	  bfd_putl32 (bfd_getl32 (buf) | ENCODE_JTYPE_IMM (delta), buf);
-	  if (!riscv_opts.relax && S_IS_LOCAL (fixP->fx_addsy))
+	  if (!riscv_opts.relax
+	      && S_IS_LOCAL (fixP->fx_addsy)
+	      && S_GET_SEGMENT (fixP->fx_addsy) == seg)
 	    {
 	      if (!VALID_JTYPE_IMM (delta))
 		as_bad_where (fixP->fx_file, fixP->fx_line,
@@ -5148,7 +5056,9 @@ md_apply_fix (fixS *fixP, valueT *valP, segT seg)
 	  bfd_vma target = S_GET_VALUE (fixP->fx_addsy) + *valP;
 	  bfd_vma delta = target - md_pcrel_from (fixP);
 	  bfd_putl32 (bfd_getl32 (buf) | ENCODE_BTYPE_IMM (delta), buf);
-	  if (!riscv_opts.relax && S_IS_LOCAL (fixP->fx_addsy))
+	  if (!riscv_opts.relax
+	      && S_IS_LOCAL (fixP->fx_addsy)
+	      && S_GET_SEGMENT (fixP->fx_addsy) == seg)
 	    {
 	      if (!VALID_BTYPE_IMM (delta))
 		as_bad_where (fixP->fx_file, fixP->fx_line,
@@ -5166,7 +5076,9 @@ md_apply_fix (fixS *fixP, valueT *valP, segT seg)
 	  bfd_vma target = S_GET_VALUE (fixP->fx_addsy) + *valP;
 	  bfd_vma delta = target - md_pcrel_from (fixP);
 	  bfd_putl16 (bfd_getl16 (buf) | ENCODE_CBTYPE_IMM (delta), buf);
-	  if (!riscv_opts.relax && S_IS_LOCAL (fixP->fx_addsy))
+	  if (!riscv_opts.relax
+	      && S_IS_LOCAL (fixP->fx_addsy)
+	      && S_GET_SEGMENT (fixP->fx_addsy) == seg)
 	    {
 	      if (!VALID_CBTYPE_IMM (delta))
 		as_bad_where (fixP->fx_file, fixP->fx_line,
@@ -5184,7 +5096,9 @@ md_apply_fix (fixS *fixP, valueT *valP, segT seg)
 	  bfd_vma target = S_GET_VALUE (fixP->fx_addsy) + *valP;
 	  bfd_vma delta = target - md_pcrel_from (fixP);
 	  bfd_putl16 (bfd_getl16 (buf) | ENCODE_CJTYPE_IMM (delta), buf);
-	  if (!riscv_opts.relax && S_IS_LOCAL (fixP->fx_addsy))
+	  if (!riscv_opts.relax
+	      && S_IS_LOCAL (fixP->fx_addsy)
+	      && S_GET_SEGMENT (fixP->fx_addsy) == seg)
 	    {
 	      if (!VALID_CJTYPE_IMM (delta))
 		as_bad_where (fixP->fx_file, fixP->fx_line,
@@ -5369,6 +5283,16 @@ s_riscv_option (int x ATTRIBUTE_UNUSED)
     riscv_opts.relax = true;
   else if (strcmp (name, "norelax") == 0)
     riscv_opts.relax = false;
+  else if (strcmp (name, "exact") == 0)
+    {
+      riscv_opts.exact = true;
+      riscv_opts.relax = false;
+    }
+  else if (strcmp (name, "noexact") == 0)
+    {
+      riscv_opts.exact = false;
+      riscv_opts.relax = true;
+    }
   else if (strcmp (name, "csr-check") == 0)
     riscv_opts.csr_check = true;
   else if (strcmp (name, "no-csr-check") == 0)
@@ -5488,7 +5412,12 @@ bool
 riscv_frag_align_code (int n)
 {
   bfd_vma bytes = (bfd_vma) 1 << n;
-  bfd_vma insn_alignment = riscv_opts.rvc ? 2 : 4;
+  struct riscv_segment_info_type *info
+    = &seg_info (now_seg)->tc_segment_info_data;
+  /* Relaxing RVC code anywhere before this point can move it by 2 bytes,
+     even if RVC is off here, so use the 2-byte worst case then.  */
+  bfd_vma insn_alignment
+    = (riscv_opts.rvc || (elf_flags & EF_RISCV_RVC)) ? 2 : 4;
   bfd_vma worst_case_bytes = bytes - insn_alignment;
   char *nops;
   expressionS ex;
@@ -5498,21 +5427,22 @@ riscv_frag_align_code (int n)
   if (bytes <= insn_alignment)
     {
       if (bytes == insn_alignment)
-	seg_info (now_seg)->tc_segment_info_data.last_insn16 = false;
+	info->last_insn16 = false;
       return false;
     }
 
-  /* When not relaxing, riscv_handle_align handles code alignment.  */
-  if (!riscv_opts.relax)
+  /* When not relaxing, riscv_handle_align handles code alignment.  But
+     if relaxable code came before in this section, the linker may still
+     move this point, so emit R_RISCV_ALIGN anyway.  */
+  if (!riscv_opts.relax && !info->last_relax)
     return false;
 
   /* If the last item emitted was not an ordinary insn, first align back to
      insn granularity.  Don't do this unconditionally, to avoid altering frags
      when that's not actually needed.  */
-  if (seg_info (now_seg)->tc_segment_info_data.map_state != MAP_INSN
-      || seg_info (now_seg)->tc_segment_info_data.last_insn16)
+  if (info->map_state != MAP_INSN || info->last_insn16)
     frag_align_code (riscv_opts.rvc ? 1 : 2, 0);
-  seg_info (now_seg)->tc_segment_info_data.last_insn16 = false;
+  info->last_insn16 = false;
 
   /* Maybe we should use frag_var to create a new rs_align_code fragment,
      rather than just use frag_more to handle an alignment here?  So that we
@@ -5527,6 +5457,8 @@ riscv_frag_align_code (int n)
 
   fix_new_exp (frag_now, nops - frag_now->fr_literal, 0,
 	       &ex, false, BFD_RELOC_RISCV_ALIGN);
+  /* The linker may now change the size of this section.  */
+  info->last_relax = true;
 
   riscv_mapping_state (MAP_INSN, worst_case_bytes, true/* fr_align_code */);
 
@@ -5787,15 +5719,15 @@ RISC-V options:\n\
   -fpic or -fPIC              generate position-independent code\n\
   -fno-pic                    don't generate position-independent code (default)\n\
   -march=ISA                  set the RISC-V architecture\n\
-  -misa-spec=ISAspec          set the RISC-V ISA spec (2.2, 20190608, 20191213)\n\
-  -mpriv-spec=PRIVspec        set the RISC-V privilege spec (1.10, 1.11, 1.12, 1.13)\n\
+  -misa-spec=ISAspec          deprecated and ignored (always 20191213)\n\
+  -mpriv-spec=PRIVspec        deprecated and ignored (always 1.13)\n\
   -mabi=ABI                   set the RISC-V ABI\n\
   -mrelax                     enable relax (default)\n\
   -mno-relax                  disable relax\n\
   -march-attr                 generate RISC-V arch attribute\n\
   -mno-arch-attr              don't generate RISC-V arch attribute\n\
-  -mcsr-check                 enable the csr ISA and privilege spec version checks\n\
-  -mno-csr-check              disable the csr ISA and privilege spec version checks (default)\n\
+  -mcsr-check                 enable the csr ISA checks\n\
+  -mno-csr-check              disable the csr ISA checks (default)\n\
   -mbig-endian                assemble for big-endian\n\
   -mlittle-endian             assemble for little-endian\n\
 "));
@@ -5889,8 +5821,8 @@ s_riscv_insn (int x ATTRIBUTE_UNUSED)
   bfd_reloc_code_real_type imm_reloc = BFD_RELOC_UNUSED;
   char save_c;
 
-  if (!start_assemble && !start_assembly())
-    return;
+  if (!start_assemble)
+    start_assembly ();
 
   while (!is_end_of_stmt (*input_line_pointer))
     ++input_line_pointer;
@@ -5927,66 +5859,17 @@ s_riscv_insn (int x ATTRIBUTE_UNUSED)
   demand_empty_rest_of_line ();
 }
 
-/* Update architecture and privileged elf attributes.  If we don't set
-   them, then try to output the default ones.  */
+/* Update architecture elf attribute.  If we don't set it, then try to
+   output the default one.  */
 
 static void
 riscv_write_out_attrs (void)
 {
-  const char *priv_str, *p;
-  /* versions[0]: major version.
-     versions[1]: minor version.
-     versions[2]: revision version.  */
-  unsigned versions[3] = {0}, number = 0;
-  unsigned int i;
-
   /* Re-write architecture elf attribute.  */
   if (!bfd_elf_add_proc_attr_string (stdoutput, Tag_RISCV_arch, file_arch_str))
     as_fatal (_("error adding attribute: %s"),
 	      bfd_errmsg (bfd_get_error ()));
   free ((void *) file_arch_str);
-
-  /* For the file without any instruction, we don't set the default_priv_spec
-     according to the privileged elf attributes since the md_assemble isn't
-     called.  */
-  if (!start_assemble
-      && !riscv_set_default_priv_spec (NULL))
-    return;
-
-  /* If we already have set privileged elf attributes, then no need to do
-     anything.  Otherwise, don't generate or update them when no CSR and
-     privileged instructions are used.  */
-  if (!explicit_priv_attr)
-    return;
-
-  RISCV_GET_PRIV_SPEC_NAME (priv_str, default_priv_spec);
-  p = priv_str;
-  for (i = 0; *p; ++p)
-    {
-      if (*p == '.' && i < 3)
-       {
-         versions[i++] = number;
-         number = 0;
-       }
-      else if (ISDIGIT (*p))
-       number = (number * 10) + (*p - '0');
-      else
-       {
-         as_bad (_("internal: bad RISC-V privileged spec (%s)"), priv_str);
-         return;
-       }
-    }
-  versions[i] = number;
-
-  /* Re-write privileged elf attributes.  */
-  if (!bfd_elf_add_proc_attr_int (stdoutput, Tag_RISCV_priv_spec,
-				  versions[0])
-      || !bfd_elf_add_proc_attr_int (stdoutput, Tag_RISCV_priv_spec_minor,
-				     versions[1])
-      || !bfd_elf_add_proc_attr_int (stdoutput, Tag_RISCV_priv_spec_revision,
-				     versions[2]))
-    as_fatal (_("error adding attribute: %s"),
-	      bfd_errmsg (bfd_get_error ()));
 }
 
 /* Add the default contents for the .riscv.attributes section.  */
@@ -6094,6 +5977,7 @@ riscv_convert_symbolic_attribute (const char *name)
     T(priv_spec_revision),
     T(unaligned_access),
     T(stack_align),
+    T(atomic_abi),
 #undef T
   };
 
@@ -6142,9 +6026,10 @@ s_riscv_attribute (int ignored ATTRIBUTE_UNUSED)
     case Tag_RISCV_priv_spec:
     case Tag_RISCV_priv_spec_minor:
     case Tag_RISCV_priv_spec_revision:
-      if (start_assemble)
-       as_fatal (_("privileged elf attributes must be set before "
-		   "any instructions"));
+      as_warn (_("privileged elf attributes are deprecated and ignored, the "
+		 "privileged spec is always 1.13; use binutils 2.47 or "
+		 "earlier to select another version"));
+      elf_known_obj_attributes_proc (stdoutput)[tag].i = 0;
       break;
 
     case Tag_RISCV_stack_align:

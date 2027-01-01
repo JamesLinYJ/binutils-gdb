@@ -16,7 +16,7 @@
 # This test compiles two executables: crc_mismatch and crc_mismatch-2
 # and then strips them of debuginfo creating separate debug files. The test
 # then replaces crc_mismatch-2.debug with crc_mismatch.debug to trigger
-# "CRC mismatch" warning. A local debuginfod server is setup to supply
+# "CRC mismatch" warning. A local debuginfod server is set up to supply
 # the correct debug file, now when GDB looks up the debug info no warning
 # is given.
 
@@ -30,6 +30,8 @@ if {[build_executable "build executable" $testfile $srcfile debug] == -1} {
     untested "failed to compile"
     return
 }
+
+require {!have_gnu_debuglink $binfile}
 
 # The procedure gdb_gnu_strip_debug will produce an executable called
 # ${binfile}, which is just like the executable ($binfile) but without
@@ -132,5 +134,3 @@ with_debuginfod_env $cache {
 }
 
 stop_debuginfod
-# Spare debug files may confuse testsuite runs in the future.
-remote_exec build "rm -f $debugfile"

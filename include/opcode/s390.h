@@ -51,9 +51,11 @@ enum s390_opcode_cpu_val
 
 /* Values defined for the flags field of a struct s390_opcode.  */
 
-/* Last one or two instruction operands are optional.  */
+/* Trailing one, two, or three instruction operands are optional.  */
 #define S390_INSTR_FLAG_OPTPARM 0x1
 #define S390_INSTR_FLAG_OPTPARM2 0x2
+#define S390_INSTR_FLAG_OPTPARM3 0x3
+#define S390_INSTR_FLAG_OPTPARM_MASK 0x3
 
 /* Instruction requires a specific facility.  */
 #define S390_INSTR_FLAG_HTM 0x4
@@ -81,6 +83,9 @@ enum s390_opcode_cpu_val
 /* Instruction is an .insn pseudo-mnemonic.  */
 #define S390_INSTR_FLAG_PSEUDO_MNEMONIC 0x100
 
+/* Maximum number of operands of an instruction format.  */
+#define S390_MAX_OPERANDS 6
+
 /* The opcode table is an array of struct s390_opcode.  */
 
 struct s390_opcode
@@ -104,7 +109,7 @@ struct s390_opcode
     /* An array of operand codes.  Each code is an index into the
        operand table.  They appear in the order which the operands must
        appear in assembly code, and are terminated by a zero.  */
-    unsigned char operands[6];
+    unsigned char operands[S390_MAX_OPERANDS + 1];
 
     /* Bitmask of execution modes this opcode is available for.  */
     unsigned int modes;

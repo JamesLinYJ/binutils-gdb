@@ -70,7 +70,6 @@ static struct obstack pt_obstack;
 static const char *entry_symbol_default = "start";
 static bool map_head_is_link_order = false;
 static lang_output_section_statement_type *default_common_section;
-static bool map_option_f;
 static bfd_vma print_dot;
 static lang_input_statement_type *first_file;
 static const char *current_target;
@@ -1207,7 +1206,7 @@ new_afile (const char *name,
     }
 
   p = new_stat (lang_input_statement, stat_ptr);
-  memset (&p->the_bfd, 0,
+  memset ((char *) p + offsetof (lang_input_statement_type, the_bfd), 0,
 	  sizeof (*p) - offsetof (lang_input_statement_type, the_bfd));
   p->extra_search_path = NULL;
   p->target = target;
@@ -9118,21 +9117,6 @@ lang_add_target (const char *name)
 
   new_stmt = new_stat (lang_target_statement, stat_ptr);
   new_stmt->target = name;
-}
-
-void
-lang_add_map (const char *name)
-{
-  while (*name)
-    {
-      switch (*name)
-	{
-	case 'F':
-	  map_option_f = true;
-	  break;
-	}
-      name++;
-    }
 }
 
 void

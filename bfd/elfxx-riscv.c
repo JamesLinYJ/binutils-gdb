@@ -961,6 +961,64 @@ static const reloc_howto_type howto_table_internal[] =
 	 0,				/* src_mask */
 	 ENCODE_STYPE_IMM (-1U),	/* dst_mask */
 	 false),			/* pcrel_offset */
+
+  /* R_RISCV_TABLE_JUMP.  */
+  EMPTY_HOWTO (0),
+
+  /* TLSDESC relaxed to Initial Exec.  */
+  HOWTO (R_RISCV_TLSDESC_IE_HI,		/* type */
+	 0,				/* rightshift */
+	 4,				/* size */
+	 32,				/* bitsize */
+	 true,				/* pc_relative */
+	 0,				/* bitpos */
+	 complain_overflow_signed,	/* complain_on_overflow */
+	 bfd_elf_generic_reloc,		/* special_function */
+	 "R_RISCV_TLSDESC_IE_HI",	/* name */
+	 false,				/* partial_inplace */
+	 0,				/* src_mask */
+	 ENCODE_UTYPE_IMM (-1U),	/* dst_mask */
+	 false),			/* pcrel_offset */
+  HOWTO (R_RISCV_TLSDESC_IE_LO,		/* type */
+	 0,				/* rightshift */
+	 4,				/* size */
+	 32,				/* bitsize */
+	 false,				/* pc_relative */
+	 0,				/* bitpos */
+	 complain_overflow_signed,	/* complain_on_overflow */
+	 bfd_elf_generic_reloc,		/* special_function */
+	 "R_RISCV_TLSDESC_IE_LO",	/* name */
+	 false,				/* partial_inplace */
+	 0,				/* src_mask */
+	 ENCODE_ITYPE_IMM (-1U),	/* dst_mask */
+	 false),			/* pcrel_offset */
+  /* TLSDESC relaxed to Local Exec.  */
+  HOWTO (R_RISCV_TLSDESC_LE_HI,		/* type */
+	 0,				/* rightshift */
+	 4,				/* size */
+	 32,				/* bitsize */
+	 false,				/* pc_relative */
+	 0,				/* bitpos */
+	 complain_overflow_signed,	/* complain_on_overflow */
+	 bfd_elf_generic_reloc,		/* special_function */
+	 "R_RISCV_TLSDESC_LE_HI",	/* name */
+	 false,				/* partial_inplace */
+	 0,				/* src_mask */
+	 ENCODE_UTYPE_IMM (-1U),	/* dst_mask */
+	 false),			/* pcrel_offset */
+  HOWTO (R_RISCV_TLSDESC_LE_LO,		/* type */
+	 0,				/* rightshift */
+	 4,				/* size */
+	 32,				/* bitsize */
+	 false,				/* pc_relative */
+	 0,				/* bitpos */
+	 complain_overflow_signed,	/* complain_on_overflow */
+	 bfd_elf_generic_reloc,		/* special_function */
+	 "R_RISCV_TLSDESC_LE_LO",	/* name */
+	 false,				/* partial_inplace */
+	 0,				/* src_mask */
+	 ENCODE_ITYPE_IMM (-1U),	/* dst_mask */
+	 false),			/* pcrel_offset */
 };
 
 /* A mapping from BFD reloc types to RISC-V ELF reloc types.  */
@@ -1206,171 +1264,15 @@ struct riscv_implicit_subset
   bool (*check_func) (riscv_parse_subset_t *,
 		      const riscv_subset_t *);
 };
-/* Please added in order since this table is only run once time.  */
+
+/* The implications that need a check.  */
 static const struct riscv_implicit_subset riscv_implicit_subsets[] =
 {
   {"g", "+i,+m,+a,+f,+d,+zicsr,+zifencei", check_implicit_always},
-  {"e", "+i", check_implicit_always},
   {"i", "+zicsr,+zifencei", check_implicit_for_i},
-  {"zicntr", "+zicsr", check_implicit_always},
-  {"zihpm", "+zicsr", check_implicit_always},
-
-  {"m", "+zmmul", check_implicit_always},
-
-  {"zabha", "+zaamo", check_implicit_always},
-  {"zacas", "+zaamo", check_implicit_always},
-  {"a", "+zaamo,+zalrsc", check_implicit_always},
-  {"zalasr", "+zaamo,+zalrsc,+zabha", check_implicit_always},
-
-  {"xsfvcp", "+zve32x", check_implicit_always},
-  {"xsfvqmaccqoq", "+zve32x,+zvl256b", check_implicit_always},
-  {"xsfvqmaccdod", "+zve32x,+zvl128b", check_implicit_always},
-  {"xsfvfnrclipxfqf", "+zve32f", check_implicit_always},
-
-  {"xtheadvector", "+zicsr", check_implicit_always},
-  {"xtheadzvamo", "+zaamo", check_implicit_always},
-
-  {"xxtvarith", "+v",	check_implicit_always},
-  {"xxtvcoder", "+v",	check_implicit_always},
-
-  {"xsmtvdot", "+zve32x", check_implicit_always},
-  {"xsmtvdotii", "+xsmtvdot", check_implicit_always},
-
-  {"v", "+zve64d,+zvl128b", check_implicit_always},
-  {"zvabd", "+zve32x", check_implicit_always},
-  {"zvfh", "+zvfhmin,+zfhmin", check_implicit_always},
-  {"zvfhmin", "+zve32f", check_implicit_always},
-  {"zvfbfwma", "+zfbfmin,+zvfbfmin", check_implicit_always},
-  {"zvfbfmin", "+zve32f", check_implicit_always},
-  {"zvfbdota32f", "+zve32f", check_implicit_always},
-  {"zvfqwbdota8f", "+zve32f", check_implicit_always},
-  {"zvfqwdota8f", "+zve32f", check_implicit_always},
-  {"zvfwbdota16bf", "+zve32f", check_implicit_always},
-  {"zvfwdota16bf", "+zve32f", check_implicit_always},
-
-  {"zvbb", "+zvkb", check_implicit_always},
-  {"zvkng", "+zvkn,+zvkg", check_implicit_always},
-  {"zvknc", "+zvkn,+zvbc", check_implicit_always},
-  {"zvkn", "+zvkned,+zvknhb,+zvkb,+zvkt", check_implicit_always},
-  {"zvksg", "+zvks,+zvkg", check_implicit_always},
-  {"zvksc", "+zvks,+zvbc", check_implicit_always},
-  {"zvks", "+zvksed,+zvksh,+zvkb,+zvkt", check_implicit_always},
-
-  {"zvbc", "+zve32x", check_implicit_always},
-  {"zvkb", "+zve32x", check_implicit_always},
-  {"zvkg", "+zve32x", check_implicit_always},
-  {"zvkned", "+zve32x", check_implicit_always},
-  {"zvknha", "+zve32x", check_implicit_always},
-  {"zvknhb", "+zve32x", check_implicit_always},
-  {"zvksed", "+zve32x", check_implicit_always},
-  {"zvksh", "+zve32x", check_implicit_always},
-
-  {"zvqwbdota8i", "+zve32x", check_implicit_always},
-  {"zvqwbdota16i", "+zve64x", check_implicit_always},
-  {"zvqwdota8i", "+zve32x", check_implicit_always},
-  {"zvqwdota16i", "+zve64x", check_implicit_always},
-
-  {"zve64d", "+d,+zve64f", check_implicit_always},
-  {"zve64f", "+zve32f,+zve64x", check_implicit_always},
-  {"zve32f", "+f,+zve32x", check_implicit_always},
-  {"zve64x", "+zve32x,+zvl64b", check_implicit_always},
-  {"zve32x", "+zvl32b,+zicsr", check_implicit_always},
-
-  {"zvl65536b", "+zvl32768b", check_implicit_always},
-  {"zvl32768b", "+zvl16384b", check_implicit_always},
-  {"zvl16384b", "+zvl8192b", check_implicit_always},
-  {"zvl8192b", "+zvl4096b", check_implicit_always},
-  {"zvl4096b", "+zvl2048b", check_implicit_always},
-  {"zvl2048b", "+zvl1024b", check_implicit_always},
-  {"zvl1024b", "+zvl512b", check_implicit_always},
-  {"zvl512b", "+zvl256b", check_implicit_always},
-  {"zvl256b", "+zvl128b", check_implicit_always},
-  {"zvl128b", "+zvl64b", check_implicit_always},
-  {"zvl64b", "+zvl32b", check_implicit_always},
-
-  {"zicfilp", "+zicsr", check_implicit_always},
-  {"zicfiss", "+zimop,+zicsr", check_implicit_always},
-  {"zclsd", "+zca,+zilsd", check_implicit_always},
-
-  {"sha", "+h,+ssstateen,+shcounterenw,+shvstvala,+shtvala,+shvstvecd,+shvsatpa,+shgatpa", check_implicit_always},
-
-  {"shcounterenw", "+h", check_implicit_always},
-  {"shgatpa", "+h", check_implicit_always},
-  {"shtvala", "+h", check_implicit_always},
-  {"shvsatpa", "+h", check_implicit_always},
-  {"shvstvala", "+h", check_implicit_always},
-  {"shvstvecd", "+h", check_implicit_always},
-  {"h", "+zicsr", check_implicit_always},
-  {"zhinx", "+zhinxmin", check_implicit_always},
-  {"zhinxmin", "+zfinx", check_implicit_always},
-
-  {"zcd", "+d,+zca", check_implicit_always},
-  {"zcf", "+f,+zca", check_implicit_always},
-
-  {"q", "+d", check_implicit_always},
-  {"zqinx", "+zdinx", check_implicit_always},
-
-  {"d", "+f", check_implicit_always},
-  {"zdinx", "+zfinx", check_implicit_always},
-
-  {"zfa", "+f", check_implicit_always},
-  {"zfbfmin", "+zfhmin", check_implicit_always},
-  {"zfh", "+zfhmin", check_implicit_always},
-  {"zfhmin", "+f", check_implicit_always},
-  {"zfinx", "+zicsr", check_implicit_always},
-  {"f", "+zicsr", check_implicit_always},
-
-  {"zce", "+zcb,+zcmp,+zcmt", check_implicit_always},
   {"zce", "+zcf", check_implicit_for_zcf},
-  {"zcb", "+zca", check_implicit_always},
-  {"zcmp", "+zca", check_implicit_always},
-  {"zcmop", "+zca", check_implicit_always},
-  {"zcmt", "+zca,+zicsr", check_implicit_always},
   {"c", "+zcf", check_implicit_for_zcf},
   {"c", "+zcd", check_implicit_for_zcd},
-  {"c", "+zca", check_implicit_always},
-
-  {"b", "+zba,+zbb,+zbs", check_implicit_always},
-
-  {"zk", "+zkn,+zkr,+zkt", check_implicit_always},
-  {"zkn", "+zbkb,+zbkc,+zbkx,+zkne,+zknd,+zknh", check_implicit_always},
-  {"zks", "+zbkb,+zbkc,+zbkx,+zksed,+zksh", check_implicit_always},
-
-  {"sdtrig", "+zicsr", check_implicit_always},
-
-  {"smaia", "+ssaia", check_implicit_always},
-  {"smcdeleg", "+ssccfg", check_implicit_always},
-  {"smpmpdeleg", "+smcsrind,+sspmp", check_implicit_always},
-  {"smcsrind", "+sscsrind", check_implicit_always},
-  {"smcntrpmf", "+zicsr", check_implicit_always},
-  {"smctr", "+zicsr", check_implicit_always},
-  {"smrnmi", "+zicsr", check_implicit_always},
-  {"smstateen", "+ssstateen", check_implicit_always},
-  {"smepmp", "+zicsr", check_implicit_always},
-  {"smdbltrp", "+zicsr", check_implicit_always},
-  {"smnpm", "+zicsr", check_implicit_always},
-  {"smmpm", "+zicsr", check_implicit_always},
-
-  {"ssaia", "+zicsr", check_implicit_always},
-  {"ssccfg", "+sscsrind", check_implicit_always},
-  {"sspmpen", "+sspmp", check_implicit_always},
-  {"sspmp", "+sscsrind", check_implicit_always},
-  {"sscsrind", "+zicsr", check_implicit_always},
-  {"sscofpmf", "+zicsr", check_implicit_always},
-  {"sscounterenw", "+zicsr", check_implicit_always},
-  {"ssctr", "+zicsr", check_implicit_always},
-  {"ssstateen", "+zicsr", check_implicit_always},
-  {"ssstrict", "+zicsr", check_implicit_always},
-  {"sstc", "+zicsr", check_implicit_always},
-  {"sstvala", "+zicsr", check_implicit_always},
-  {"sstvecd", "+zicsr", check_implicit_always},
-  {"ssu64xl", "+zicsr", check_implicit_always},
-  {"ssdbltrp", "+zicsr", check_implicit_always},
-  {"ssnpm", "+zicsr", check_implicit_always},
-
-  {"svade", "+zicsr", check_implicit_always},
-  {"svadu", "+zicsr", check_implicit_always},
-  {"svbare", "+zicsr", check_implicit_always},
   {NULL, NULL, NULL}
 };
 
@@ -1386,12 +1288,23 @@ static const struct riscv_profiles riscv_profiles_table[] =
   {"rva20u64", "rv64imafdc_zicsr_zicntr_ziccif_ziccrse_ziccamoa"
    "_zicclsm_za128rs"},
 
+  /* RVA20S64 adds Zifencei and supervisor requirements to RVA20U64.
+     BFD does not currently encode the Sv39 translation mode.  */
+  {"rva20s64", "rv64imafdc_zicsr_zicntr_ziccif_ziccrse_ziccamoa"
+   "_zicclsm_za128rs_zifencei_ss1p11_ssccptr_sstvala_sstvecd_svade_svbare"},
+
   /* RVA22U contains the 'i,m,a,f,d,c,zicsr,zihintpause,zba,zbb,zbs,zicntr,
      zihpm,ziccif,ziccrse,ziccamoa, zicclsm,zic64b,za64rs,zicbom,zicbop,zicboz,
      zfhmin,zkt' as mandatory extensions.  */
   {"rva22u64", "rv64imafdc_zicsr_zicntr_ziccif_ziccrse_ziccamoa"
    "_zicclsm_zic64b_za64rs_zihintpause_zba_zbb_zbs_zicbom_zicbop"
    "_zicboz_zfhmin_zkt"},
+
+  /* RVA22S64 adds Zifencei and supervisor requirements to RVA22U64.  */
+  {"rva22s64", "rv64imafdcb_zicsr_zicntr_zihpm_ziccif_ziccrse_ziccamoa"
+   "_zicclsm_zic64b_za64rs_zihintpause_zba_zbb_zbs_zicbom_zicbop"
+   "_zicboz_zfhmin_zkt_zifencei_ss1p12_ssccptr_sscounterenw_sstvala_sstvecd"
+   "_svade_svbare_svinval_svpbmt"},
 
   /* RVA23 contains all mandatory base ISA for RVA22U64 and the new extension
      'v,zihintntl,zvfhmin,zvbb,zvkt,zicond,zimop,zcmop,zfa,zawrs' as mandatory
@@ -1407,7 +1320,7 @@ static const struct riscv_profiles riscv_profiles_table[] =
    "_zicclsm_zic64b_za64rs_zihintpause_zba_zbb_zbs_zicbom_zicbop"
    "_zicboz_zfhmin_zkt_zvfhmin_zvbb_zvkt_zihintntl_zicond_zimop_zcmop_zcb"
    "_zfa_zawrs_supm_svbare_svade_ssccptr_sstvecd_sstvala_sscounterenw_svpbmt"
-   "_svinval_svnapot_sstc_sscofpmf_ssnpm_ssu64xl_sha"},
+   "_svinval_svnapot_sstc_ss1p13_sscofpmf_ssnpm_ssu64xl_sha_zifencei"},
 
   /* RVB23 contains all mandatory base ISA for RVA22U64 and the new extension
      'zihintntl,zicond,zimop,zcmop,zfa,zawrs' as mandatory
@@ -1423,300 +1336,86 @@ static const struct riscv_profiles riscv_profiles_table[] =
    "_zicclsm_zic64b_za64rs_zihintpause_zba_zbb_zbs_zicbom_zicbop"
    "_zicboz_zfhmin_zkt_zvfhmin_zvbb_zvkt_zihintntl_zicond_zimop_zcmop_zcb"
    "_zfa_zawrs_supm_svbare_svade_ssccptr_sstvecd_sstvala_sscounterenw_svpbmt"
-   "_svinval_svnapot_sstc_sscofpmf_ssu64xl"},
+   "_svinval_svnapot_sstc_ss1p13_sscofpmf_ssu64xl_zifencei"},
 
   /* Terminate the list.  */
   {NULL, NULL}
 };
-
-/* For default_enable field, decide if the extension should
-   be enbaled by default.  */
-
-#define EXT_DEFAULT   0x1
 
 /* List all extensions that binutils should know about.  */
 
 struct riscv_supported_ext
 {
   const char *name;
-  enum riscv_spec_class isa_spec_class;
   int major_version;
   int minor_version;
-  unsigned long default_enable;
+  /* The extensions implied by this one, ended by RISCV_EXT_NONE.  */
+  const enum riscv_ext_id *implied_exts;
 };
 
-/* The standard extensions must be added in canonical order.  */
-
-static const struct riscv_supported_ext riscv_supported_std_ext[] =
+/* Indexed by enum riscv_ext_id.  */
+static const struct riscv_supported_ext riscv_supported_exts[] =
 {
-  {"e",		ISA_SPEC_CLASS_20191213,	1, 9, 0 },
-  {"e",		ISA_SPEC_CLASS_20190608,	1, 9, 0 },
-  {"e",		ISA_SPEC_CLASS_2P2,		1, 9, 0 },
-  {"i",		ISA_SPEC_CLASS_20191213,	2, 1, 0 },
-  {"i",		ISA_SPEC_CLASS_20190608,	2, 1, 0 },
-  {"i",		ISA_SPEC_CLASS_2P2,		2, 0, 0 },
-  /* The g is a special case which we don't want to output it,
-     but still need it when adding implicit extensions.  */
-  {"g",		ISA_SPEC_CLASS_NONE, RISCV_UNKNOWN_VERSION, RISCV_UNKNOWN_VERSION, EXT_DEFAULT },
-  {"m",		ISA_SPEC_CLASS_20191213,	2, 0, 0 },
-  {"m",		ISA_SPEC_CLASS_20190608,	2, 0, 0 },
-  {"m",		ISA_SPEC_CLASS_2P2,		2, 0, 0 },
-  {"a",		ISA_SPEC_CLASS_20191213,	2, 1, 0 },
-  {"a",		ISA_SPEC_CLASS_20190608,	2, 0, 0 },
-  {"a",		ISA_SPEC_CLASS_2P2,		2, 0, 0 },
-  {"f",		ISA_SPEC_CLASS_20191213,	2, 2, 0 },
-  {"f",		ISA_SPEC_CLASS_20190608,	2, 2, 0 },
-  {"f",		ISA_SPEC_CLASS_2P2,		2, 0, 0 },
-  {"d",		ISA_SPEC_CLASS_20191213,	2, 2, 0 },
-  {"d",		ISA_SPEC_CLASS_20190608,	2, 2, 0 },
-  {"d",		ISA_SPEC_CLASS_2P2,		2, 0, 0 },
-  {"q",		ISA_SPEC_CLASS_20191213,	2, 2, 0 },
-  {"q",		ISA_SPEC_CLASS_20190608,	2, 2, 0 },
-  {"q",		ISA_SPEC_CLASS_2P2,		2, 0, 0 },
-  {"c",		ISA_SPEC_CLASS_20191213,	2, 0, 0 },
-  {"c",		ISA_SPEC_CLASS_20190608,	2, 0, 0 },
-  {"c",		ISA_SPEC_CLASS_2P2,		2, 0, 0 },
-  {"b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"v",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"h",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {NULL, 0, 0, 0, 0}
+  {NULL, 0, 0, (const enum riscv_ext_id []) {RISCV_EXT_NONE}},
+#define DEFINE_RISCV_EXT(NAME, UPPER_NAME, MAJOR, MINOR, ...) \
+  {#NAME, MAJOR, MINOR, \
+   (const enum riscv_ext_id []) {__VA_ARGS__, RISCV_EXT_NONE}},
+#include "opcode/riscv-ext.def"
+#undef DEFINE_RISCV_EXT
 };
 
-static const struct riscv_supported_ext riscv_supported_std_z_ext[] =
-{
-  {"zic64b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ziccamoa",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ziccamoc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ziccif",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zicclsm",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ziccrse",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zicbom",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zicbop",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zicboz",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zicond",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zicntr",		ISA_SPEC_CLASS_DRAFT,		2, 0, 0 },
-  {"zicsr",		ISA_SPEC_CLASS_20191213,	2, 0, 0 },
-  {"zicsr",		ISA_SPEC_CLASS_20190608,	2, 0, 0 },
-  {"zifencei",		ISA_SPEC_CLASS_20191213,	2, 0, 0 },
-  {"zifencei",		ISA_SPEC_CLASS_20190608,	2, 0, 0 },
-  {"zihintntl",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zihintpause",	ISA_SPEC_CLASS_DRAFT,		2, 0, 0 },
-  {"zihpm",		ISA_SPEC_CLASS_DRAFT,		2, 0, 0 },
-  {"zimop",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zicfiss",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zicfilp",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zilsd",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zmmul",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"za64rs",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"za128rs",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zaamo",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zabha",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zacas",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zalasr",           ISA_SPEC_CLASS_DRAFT,           1, 0,  0 },
-  {"zalrsc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zama16b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zawrs",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zfbfmin",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zfa",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zfh",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zfhmin",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zfinx",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zdinx",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zqinx",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zhinx",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zhinxmin",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zbb",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zba",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zbc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zbs",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zbkb",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zbkc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zbkx",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zk",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zkn",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zknd",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zkne",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zknh",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zkr",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zks",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zksed",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zksh",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zkt",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zve32x",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zve32f",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zve64x",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zve64f",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zve64d",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvabd",		ISA_SPEC_CLASS_DRAFT,		0, 9, 0 },
-  {"zvbb",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvbc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfbdota32f",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfbfmin",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfbfwma",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfh",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfhmin",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfqwbdota8f",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfqwdota8f",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfwbdota16bf",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvfwdota16bf",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvkb",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvkg",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvkn",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvkng",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvknc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvkned",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvknha",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvknhb",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvksed",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvksh",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvks",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvksg",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvksc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvkt",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvqwbdota8i",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvqwbdota16i",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvqwdota8i",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvqwdota16i",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl32b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl64b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl128b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl256b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl512b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl1024b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl2048b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl4096b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl8192b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl16384b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl32768b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zvl65536b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ztso",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zca",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zcb",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zce",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zcf",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zcd",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zcmop",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zcmp",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zcmt",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"zclsd",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {NULL, 0, 0, 0, 0}
-};
+/* Hash table helpers for riscv_supported_exts.  */
 
-static const struct riscv_supported_ext riscv_supported_std_s_ext[] =
+static hashval_t
+riscv_supported_ext_hash (const void *entry)
 {
-  {"sdtrig",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sha",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"shcounterenw",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"shgatpa",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"shtvala",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"shvsatpa",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"shvstvala",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"shvstvecd",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smaia",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smcdeleg",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smcsrind",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smcntrpmf",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smctr",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smepmp",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smpmpdeleg",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smpmpmt",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smrnmi",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smstateen",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smdbltrp",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssaia",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssccfg",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssccptr",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sscsrind",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sscofpmf",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sscounterenw",	ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssctr",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssstateen",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssstrict",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sstc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sstvala",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sstvecd",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssu64xl",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssdbltrp",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"svade",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"svadu",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"svbare",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"svinval",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"svnapot",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"svpbmt",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"svrsw60t59b",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"svvptc",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssqosid",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sspmp",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sspmpen",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"ssnpm",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smnpm",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"smmpm",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"sspm",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {"supm",		ISA_SPEC_CLASS_DRAFT,		1, 0, 0 },
-  {NULL, 0, 0, 0, 0}
-};
+  const struct riscv_supported_ext *ext = entry;
+  return htab_hash_string (ext->name);
+}
 
-static const struct riscv_supported_ext riscv_supported_std_zxm_ext[] =
+static int
+riscv_supported_ext_eq (const void *entry, const void *name)
 {
-  {NULL, 0, 0, 0, 0}
-};
+  const struct riscv_supported_ext *ext = entry;
+  return strcmp (ext->name, name) == 0;
+}
 
-static const struct riscv_supported_ext riscv_supported_vendor_x_ext[] =
-{
-  {"xandesbfhcvt",	ISA_SPEC_CLASS_DRAFT,	5, 0, 0 },
-  {"xandesvbfhcvt",	ISA_SPEC_CLASS_DRAFT,	5, 0, 0 },
-  {"xandesvsintload",	ISA_SPEC_CLASS_DRAFT,	5, 0, 0 },
-  {"xandesvpackfph",	ISA_SPEC_CLASS_DRAFT,	5, 0, 0 },
-  {"xandesvdot",	ISA_SPEC_CLASS_DRAFT,	5, 0, 0 },
-  {"xandesvsinth",	ISA_SPEC_CLASS_DRAFT,	5, 0, 0 },
-  {"xcvalu",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xcvbi",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xcvbitmanip",	ISA_SPEC_CLASS_DRAFT,   1, 0, 0 },
-  {"xcvelw",		ISA_SPEC_CLASS_DRAFT,   1, 0, 0 },
-  {"xcvmac",		ISA_SPEC_CLASS_DRAFT,   1, 0, 0 },
-  {"xcvmem",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xcvsimd",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadba",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadbb",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadbs",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadcmo",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadcondmov",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadfmemidx",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadfmv",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadint",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadmac",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadmemidx",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadmempair",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadsync",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadvector",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadvdot",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xtheadzvamo",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xxtvarith",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xxtvcoder",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xventanacondops",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xsfvcp",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xsfcease",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xsfvqmaccqoq",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xsfvqmaccdod",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xsfvfnrclipxfqf",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xmipscbop",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xmipscmov",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xmipsexectl",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xmipslsp",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xsmtvdot",		ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {"xsmtvdotii",	ISA_SPEC_CLASS_DRAFT,	1, 0, 0 },
-  {NULL, 0, 0, 0, 0}
-};
+/* Return the ID of the extension NAME, or RISCV_EXT_NONE if it is not in
+   riscv_supported_exts.  */
 
-static const struct riscv_supported_ext *riscv_all_supported_ext[] =
+static enum riscv_ext_id
+riscv_find_ext_id (const char *name)
 {
-  riscv_supported_std_ext,
-  riscv_supported_std_z_ext,
-  riscv_supported_std_s_ext,
-  riscv_supported_std_zxm_ext,
-  riscv_supported_vendor_x_ext,
-  NULL
-};
+  static htab_t htab;
+  const struct riscv_supported_ext *ext;
+  int id;
+
+  if (bfd_lock ())
+    {
+      if (htab == NULL)
+	{
+	  htab = htab_create_alloc (ARRAY_SIZE (riscv_supported_exts),
+				    riscv_supported_ext_hash,
+				    riscv_supported_ext_eq, NULL,
+				    xcalloc, free);
+	  for (id = RISCV_EXT_NONE + 1; id < RISCV_EXT_COUNT; id++)
+	    {
+	      ext = &riscv_supported_exts[id];
+	      *htab_find_slot_with_hash (htab, ext->name,
+					 htab_hash_string (ext->name),
+					 INSERT) = (void *) ext;
+	    }
+	}
+      ext = htab_find_with_hash (htab, name, htab_hash_string (name));
+      if (bfd_unlock ())
+	return ext != NULL ? ext - riscv_supported_exts : RISCV_EXT_NONE;
+    }
+
+  for (id = RISCV_EXT_NONE + 1; id < RISCV_EXT_COUNT; id++)
+    if (strcmp (riscv_supported_exts[id].name, name) == 0)
+      return id;
+  return RISCV_EXT_NONE;
+}
 
 /* ISA extension prefixed name class.  Must define them in parsing order.  */
 enum riscv_prefix_ext_class
@@ -1766,19 +1465,6 @@ riscv_get_prefix_class (const char *arch)
   return RV_ISA_CLASS_SINGLE;
 }
 
-/* Check KNOWN_EXTS to see if the EXT is supported.  */
-
-static bool
-riscv_known_prefixed_ext (const char *ext,
-			  const struct riscv_supported_ext *known_exts)
-{
-  size_t i;
-  for (i = 0; known_exts[i].name != NULL; ++i)
-    if (strcmp (ext, known_exts[i].name) == 0)
-      return true;
-  return false;
-}
-
 /* Check whether the prefixed extension is recognized or not.  Return
    true if recognized, otehrwise return false.  */
 
@@ -1789,11 +1475,9 @@ riscv_recognized_prefixed_ext (const char *ext)
   switch (class)
   {
   case RV_ISA_CLASS_Z:
-    return riscv_known_prefixed_ext (ext, riscv_supported_std_z_ext);
   case RV_ISA_CLASS_ZXM:
-    return riscv_known_prefixed_ext (ext, riscv_supported_std_zxm_ext);
   case RV_ISA_CLASS_S:
-    return riscv_known_prefixed_ext (ext, riscv_supported_std_s_ext);
+    return riscv_find_ext_id (ext) != RISCV_EXT_NONE;
   case RV_ISA_CLASS_X:
     /* Only the single x is unrecognized.  */
     if (strcmp (ext, "x") != 0)
@@ -1805,7 +1489,7 @@ riscv_recognized_prefixed_ext (const char *ext)
 }
 
 /* Canonical order for single letter extensions.  */
-static const char riscv_ext_canonical_order[] = "eigmafdqlcbkjtpvnh";
+static const char riscv_ext_canonical_order[] = "eigmafdqlcbkjtvph";
 
 /* Array is used to compare the orders of standard extensions quickly.  */
 static int riscv_ext_order[26] = {0};
@@ -1953,39 +1637,18 @@ riscv_add_subset (riscv_subset_list_t *subset_list,
 /* Get the default versions from the riscv_supported_*ext tables.  */
 
 static void
-riscv_get_default_ext_version (enum riscv_spec_class default_isa_spec,
-			       const char *name,
+riscv_get_default_ext_version (const char *name,
 			       int *major_version,
 			       int *minor_version)
 {
-  if (name == NULL
-      || default_isa_spec == ISA_SPEC_CLASS_NONE)
+  if (name == NULL)
     return;
 
-  const struct riscv_supported_ext *table = NULL;
-  enum riscv_prefix_ext_class class = riscv_get_prefix_class (name);
-  switch (class)
+  enum riscv_ext_id id = riscv_find_ext_id (name);
+  if (id != RISCV_EXT_NONE)
     {
-    case RV_ISA_CLASS_ZXM: table = riscv_supported_std_zxm_ext; break;
-    case RV_ISA_CLASS_Z: table = riscv_supported_std_z_ext; break;
-    case RV_ISA_CLASS_S: table = riscv_supported_std_s_ext; break;
-    case RV_ISA_CLASS_X: table = riscv_supported_vendor_x_ext; break;
-    default:
-      table = riscv_supported_std_ext;
-    }
-
-  int i = 0;
-  while (table != NULL && table[i].name != NULL)
-    {
-      if (strcmp (table[i].name, name) == 0
-	  && (table[i].isa_spec_class == ISA_SPEC_CLASS_DRAFT
-	      || table[i].isa_spec_class == default_isa_spec))
-	{
-	  *major_version = table[i].major_version;
-	  *minor_version = table[i].minor_version;
-	  return;
-	}
-      i++;
+      *major_version = riscv_supported_exts[id].major_version;
+      *minor_version = riscv_supported_exts[id].minor_version;
     }
 }
 
@@ -2005,9 +1668,8 @@ riscv_parse_add_subset (riscv_parse_subset_t *rps,
 
   if ((major_version == RISCV_UNKNOWN_VERSION
        || minor_version == RISCV_UNKNOWN_VERSION)
-      && rps->isa_spec != NULL)
-    riscv_get_default_ext_version (*rps->isa_spec, subset,
-				   &major_version, &minor_version);
+      && rps->use_default_version)
+    riscv_get_default_ext_version (subset, &major_version, &minor_version);
 
   /* We don't care the versions of the implicit extensions.  */
   if (!implicit
@@ -2018,9 +1680,7 @@ riscv_parse_add_subset (riscv_parse_subset_t *rps,
 	rps->error_handler
 	  (_("x ISA extension `%s' must be set with the versions"),
 	   subset);
-      /* Allow old ISA spec can recognize zicsr and zifencei.  */
-      else if (strcmp (subset, "zicsr") != 0
-	       && strcmp (subset, "zifencei") != 0)
+      else
 	rps->error_handler
 	  (_("cannot find default versions of the ISA extension `%s'"),
 	   subset);
@@ -2029,6 +1689,18 @@ riscv_parse_add_subset (riscv_parse_subset_t *rps,
 
   riscv_add_subset (rps->subset_list, subset,
 		    major_version, minor_version);
+}
+
+/* Return the number of the subsets in SUBSET_LIST.  */
+
+static size_t
+riscv_subset_list_length (const riscv_subset_list_t *subset_list)
+{
+  size_t count = 0;
+  const riscv_subset_t *subset;
+  for (subset = subset_list->head; subset != NULL; subset = subset->next)
+    count++;
+  return count;
 }
 
 /* Release subset list.  */
@@ -2244,21 +1916,44 @@ riscv_parse_extensions (riscv_parse_subset_t *rps,
 }
 
 static bool
-riscv_update_subset1 (riscv_parse_subset_t *, riscv_subset_t *, const char *);
+riscv_update_subset1 (riscv_parse_subset_t *, const char *, bool);
 
 /* Add the implicit extensions.  */
 
 static void
 riscv_parse_add_implicit_subsets (riscv_parse_subset_t *rps)
 {
-  const struct riscv_implicit_subset *t = riscv_implicit_subsets;
-  for (; t->ext; t++)
+  /* Repeat, as an implied extension can imply more.  */
+  size_t count;
+  do
     {
-      riscv_subset_t *subset = NULL;
-      if (riscv_lookup_subset (rps->subset_list, t->ext, &subset)
-	&& t->check_func (rps, subset))
-      riscv_update_subset1 (rps, subset, t->implicit_exts);
+      count = riscv_subset_list_length (rps->subset_list);
+
+      riscv_subset_t *subset;
+      for (subset = rps->subset_list->head; subset != NULL;
+	   subset = subset->next)
+	{
+	  enum riscv_ext_id ext = riscv_find_ext_id (subset->name);
+	  const enum riscv_ext_id *id;
+	  for (id = riscv_supported_exts[ext].implied_exts;
+	       *id != RISCV_EXT_NONE; id++)
+	    {
+	      const char *name = riscv_supported_exts[*id].name;
+	      riscv_subset_t *current;
+	      if (!riscv_lookup_subset (rps->subset_list, name, &current))
+		riscv_parse_add_subset (rps, name, RISCV_UNKNOWN_VERSION,
+					RISCV_UNKNOWN_VERSION,
+					true /* implicit */);
+	    }
+	}
+
+      const struct riscv_implicit_subset *t;
+      for (t = riscv_implicit_subsets; t->ext; t++)
+	if (riscv_lookup_subset (rps->subset_list, t->ext, &subset)
+	    && t->check_func (rps, subset))
+	  riscv_update_subset1 (rps, t->implicit_exts, true /* implicit */);
     }
+  while (count != riscv_subset_list_length (rps->subset_list));
 }
 
 /* Check extensions conflicts.  */
@@ -2292,6 +1987,13 @@ riscv_parse_check_conflicts (riscv_parse_subset_t *rps)
 	(_("zcmp' is incompatible with `d' and `c', or `zcd' extension"));
       no_conflict = false;
     }
+  if (riscv_subset_supports (rps, "zcmt")
+      && riscv_subset_supports (rps, "zcd"))
+    {
+      rps->error_handler
+	(_("`zcmt' conflicts with the `c+d'/`zcd' extension"));
+      no_conflict = false;
+    }
   if (riscv_lookup_subset (rps->subset_list, "zcf", &subset)
       && xlen > 32)
     {
@@ -2320,6 +2022,12 @@ riscv_parse_check_conflicts (riscv_parse_subset_t *rps)
     {
       rps->error_handler
 	(_("`zclsd' conflicts with the `c+f'/`zcf' extension"));
+      no_conflict = false;
+    }
+  if (riscv_lookup_subset (rps->subset_list, "svukte", &subset) && xlen != 64)
+    {
+      rps->error_handler (_ ("rv%d does not support the `svukte' extension"),
+			  xlen);
       no_conflict = false;
     }
   if (riscv_lookup_subset (rps->subset_list, "ssnpm", &subset) && xlen != 64)
@@ -2352,6 +2060,30 @@ riscv_parse_check_conflicts (riscv_parse_subset_t *rps)
 			  xlen);
       no_conflict = false;
     }
+  if (riscv_lookup_subset (rps->subset_list, "xwchc", &subset))
+    {
+      static const char *const conflicting_subset_list[] =
+	{ "zcb", "zcd", "zcmp", "zcmt" };
+      size_t i;
+      for (i = 0; i < ARRAY_SIZE (conflicting_subset_list); i++)
+	{
+	  if (riscv_lookup_subset (rps->subset_list,
+				   conflicting_subset_list[i],
+				   &subset))
+	    {
+	      rps->error_handler
+		(_("`xwchc' conflicts with the `%s' extension"),
+		 conflicting_subset_list[i]);
+	      no_conflict = false;
+	    }
+	}
+      if (xlen != 32)
+	{
+	  rps->error_handler
+	    (_("rv%d does not support the `xwchc' extension"), xlen);
+	  no_conflict = false;
+	}
+    }
 
   bool support_zve = false;
   bool support_zvl = false;
@@ -2377,28 +2109,13 @@ riscv_parse_check_conflicts (riscv_parse_subset_t *rps)
   return no_conflict;
 }
 
-/* Set the default subset list according to the default_enable field
-   of riscv_supported_*ext tables.  */
+/* Set the default subset list, which is g.  */
 
 static void
 riscv_set_default_arch (riscv_parse_subset_t *rps)
 {
-  unsigned long enable = EXT_DEFAULT;
-  int i, j;
-  for (i = 0; riscv_all_supported_ext[i] != NULL; i++)
-    {
-      const struct riscv_supported_ext *table = riscv_all_supported_ext[i];
-      for (j = 0; table[j].name != NULL; j++)
-	{
-	  bool implicit = false;
-	  if (strcmp (table[j].name, "g") == 0)
-	    implicit = true;
-	  if (table[j].default_enable & enable)
-	    riscv_parse_add_subset (rps, table[j].name,
-				    RISCV_UNKNOWN_VERSION,
-				    RISCV_UNKNOWN_VERSION, implicit);
-	}
-    }
+  riscv_parse_add_subset (rps, "g", RISCV_UNKNOWN_VERSION,
+			  RISCV_UNKNOWN_VERSION, true);
 }
 
 static bool
@@ -2679,21 +2396,21 @@ riscv_remove_subset (riscv_subset_list_t *subset_list,
 /* Auxiliary to add/remove extensions to/from the subset list.
    This is called from riscv_update_subset or riscv_parse_add_implicit_subsets.
 
-   The EXPLICIT_SUBSET, the corresponding explicit extension.  It is NULL means
-   called from riscv_update_subset./
-
-   The IMPLICIT_EXTS, +extension[version] [,...,+extension_n[version_n]]
+   The EXTS, +extension[version] [,...,+extension_n[version_n]]
 		      (Deprecated) -extension [,...,-extension_n],
-		      full ISA.  */
+		      full ISA.
+
+   IMPLICT is false when called from riscv_update_subset(), i.e. when dealing
+	   with the operand of ".option arch".  */
 
 static bool
 riscv_update_subset1 (riscv_parse_subset_t *rps,
-		      riscv_subset_t *explicit_subset,
-		      const char *implicit_exts)
+		      const char *exts,
+		      bool implicit)
 {
-  const char *p = implicit_exts;
-  const char *errmsg_internal = explicit_subset == NULL ? "" : _("internal: ");
-  const char *errmsg_caller = explicit_subset == NULL
+  const char *p = exts;
+  const char *errmsg_internal = !implicit ? "" : _("internal: ");
+  const char *errmsg_caller = !implicit
 			      ? ".option arch" : "riscv_implicit_subsets";
 
   do
@@ -2746,7 +2463,7 @@ riscv_update_subset1 (riscv_parse_subset_t *rps,
 	  q[1] = '\0';
 	  rps->error_handler
 	    (_("%sinvalid ISA extension `%s' ends with <number>p in %s `%s'"),
-	       errmsg_internal, subset, errmsg_caller, implicit_exts);
+	       errmsg_internal, subset, errmsg_caller, exts);
 	  free (subset);
 	  return false;
 	}
@@ -2767,18 +2484,18 @@ riscv_update_subset1 (riscv_parse_subset_t *rps,
 	{
 	  rps->error_handler
 	    (_("%sunknown ISA extension `%s' in %s `%s'"),
-	     errmsg_internal, subset, errmsg_caller, implicit_exts);
+	     errmsg_internal, subset, errmsg_caller, exts);
 	  free (subset);
 	  return false;
 	}
 
-      if (explicit_subset == NULL)
+      if (!implicit)
 	{
 	  if (removed)
 	    {
 	      rps->error_handler
 		(_("deprecated - extension `%s' in %s `%s'"),
-		   subset, errmsg_caller, implicit_exts);
+		   subset, errmsg_caller, exts);
 	      free (subset);
 	      return false;
 	    }
@@ -2788,7 +2505,7 @@ riscv_update_subset1 (riscv_parse_subset_t *rps,
 	    {
 	      rps->error_handler
 		(_("cannot + base extension `%s' in %s `%s'"),
-		   subset, errmsg_caller, implicit_exts);
+		   subset, errmsg_caller, exts);
 	      free (subset);
 	      return false;
 	    }
@@ -2801,7 +2518,7 @@ riscv_update_subset1 (riscv_parse_subset_t *rps,
 	  riscv_subset_t *isubset = NULL;
 	  if (!riscv_lookup_subset (rps->subset_list, subset, &isubset))
 	    riscv_parse_add_subset (rps, subset, major_version, minor_version,
-				    true/* implicit */);
+				    implicit);
 	}
       p += end_of_version - subset;
       free (subset);
@@ -2809,7 +2526,7 @@ riscv_update_subset1 (riscv_parse_subset_t *rps,
   while (*p++ == ',');
 
   bool no_conflict = true;
-  if (explicit_subset == NULL)
+  if (!implicit)
     {
       riscv_parse_add_implicit_subsets (rps);
       no_conflict = riscv_parse_check_conflicts (rps);
@@ -2829,11 +2546,11 @@ riscv_update_subset (riscv_parse_subset_t *rps,
     .subset_list = riscv_copy_subset_list (rps->subset_list),
     .error_handler = rps->error_handler,
     .xlen = &newxlen,
-    .isa_spec = rps->isa_spec,
+    .use_default_version = rps->use_default_version,
     .check_unknown_prefixed_ext = rps->check_unknown_prefixed_ext,
   };
 
-  if (!riscv_update_subset1 (&newrps, NULL, str))
+  if (!riscv_update_subset1 (&newrps, str, false /* implicit */))
     {
       riscv_release_subset_list (newrps.subset_list);
       free (newrps.subset_list);
@@ -2853,9 +2570,10 @@ riscv_update_subset (riscv_parse_subset_t *rps,
 bool
 riscv_update_subset_norvc (riscv_parse_subset_t *rps)
 {
-  return riscv_update_subset1 (rps, rps->subset_list->head,
+  return riscv_update_subset1 (rps,
 			       "-c,-zca,-zcd,-zcf,-zcb,-zce,-zcmp,-zcmt,"
-			       "-zcmop,-zclsd");
+			       "-zcmop,-zclsd,-xwchc",
+			       true /* implicit */);
 }
 
 /* Check if the FEATURE subset is supported or not in the subset list.
@@ -2869,6 +2587,24 @@ riscv_subset_supports (riscv_parse_subset_t *rps,
   return riscv_lookup_subset (rps->subset_list, feature, &subset);
 }
 
+static const char *const riscv_insn_class_exts[] =
+{
+#define DEFINE_RISCV_EXT(NAME, UPPER_NAME, MAJOR, MINOR, ...) \
+  [INSN_CLASS_##UPPER_NAME] = #NAME,
+#include "opcode/riscv-ext.def"
+#undef DEFINE_RISCV_EXT
+};
+
+/* Return the name for INSN_CLASS, or NULL.  */
+
+static const char *
+riscv_insn_class_ext (enum riscv_insn_class insn_class)
+{
+  if ((size_t) insn_class < ARRAY_SIZE (riscv_insn_class_exts))
+    return riscv_insn_class_exts[insn_class];
+  return NULL;
+}
+
 /* Each instuction is belonged to an instruction class INSN_CLASS_*.
    Call riscv_subset_supports to make sure if the instuction is valid.  */
 
@@ -2878,67 +2614,15 @@ riscv_multi_subset_supports (riscv_parse_subset_t *rps,
 {
   switch (insn_class)
     {
-    case INSN_CLASS_I:
-      return riscv_subset_supports (rps, "i");
-    case INSN_CLASS_ZICBOM:
-      return riscv_subset_supports (rps, "zicbom");
-    case INSN_CLASS_ZICBOP:
-      return riscv_subset_supports (rps, "zicbop");
-    case INSN_CLASS_ZICBOZ:
-      return riscv_subset_supports (rps, "zicboz");
-    case INSN_CLASS_ZICOND:
-      return riscv_subset_supports (rps, "zicond");
-    case INSN_CLASS_ZICSR:
-      return riscv_subset_supports (rps, "zicsr");
-    case INSN_CLASS_ZIFENCEI:
-      return riscv_subset_supports (rps, "zifencei");
-    case INSN_CLASS_ZIHINTNTL:
-      return riscv_subset_supports (rps, "zihintntl");
     case INSN_CLASS_ZIHINTNTL_AND_ZCA:
       return riscv_subset_supports (rps, "zihintntl")
 	     && riscv_subset_supports (rps, "zca");
-    case INSN_CLASS_ZIHINTPAUSE:
-      return riscv_subset_supports (rps, "zihintpause");
-    case INSN_CLASS_ZIMOP:
-      return riscv_subset_supports (rps, "zimop");
-    case INSN_CLASS_ZICFISS:
-      return riscv_subset_supports (rps, "zicfiss");
     case INSN_CLASS_ZICFISS_AND_ZCMOP:
       return riscv_subset_supports (rps, "zicfiss")
 	     && riscv_subset_supports (rps, "zcmop");
-    case INSN_CLASS_ZICFILP:
-      return riscv_subset_supports (rps, "zicfilp");
-    case INSN_CLASS_M:
-      return riscv_subset_supports (rps, "m");
-    case INSN_CLASS_ZMMUL:
-      return riscv_subset_supports (rps, "zmmul");
-    case INSN_CLASS_ZAAMO:
-      return riscv_subset_supports (rps, "zaamo");
-    case INSN_CLASS_ZABHA:
-      return riscv_subset_supports (rps, "zabha");
-    case INSN_CLASS_ZACAS:
-      return riscv_subset_supports (rps, "zacas");
     case INSN_CLASS_ZABHA_AND_ZACAS:
       return (riscv_subset_supports (rps, "zabha")
 	      && riscv_subset_supports (rps, "zacas"));
-    case INSN_CLASS_ZALASR:
-      return riscv_subset_supports (rps, "zalasr");
-    case INSN_CLASS_ZALRSC:
-      return riscv_subset_supports (rps, "zalrsc");
-    case INSN_CLASS_ZAWRS:
-      return riscv_subset_supports (rps, "zawrs");
-    case INSN_CLASS_F:
-      return riscv_subset_supports (rps, "f");
-    case INSN_CLASS_D:
-      return riscv_subset_supports (rps, "d");
-    case INSN_CLASS_Q:
-      return riscv_subset_supports (rps, "q");
-    case INSN_CLASS_ZCA:
-      return riscv_subset_supports (rps, "zca");
-    case INSN_CLASS_ZCF:
-      return riscv_subset_supports (rps, "zcf");
-    case INSN_CLASS_ZCD:
-      return riscv_subset_supports (rps, "zcd");
     case INSN_CLASS_F_INX:
       return (riscv_subset_supports (rps, "f")
 	      || riscv_subset_supports (rps, "zfinx"));
@@ -2951,8 +2635,6 @@ riscv_multi_subset_supports (riscv_parse_subset_t *rps,
     case INSN_CLASS_ZFH_INX:
       return (riscv_subset_supports (rps, "zfh")
 	      || riscv_subset_supports (rps, "zhinx"));
-    case INSN_CLASS_ZFHMIN:
-      return riscv_subset_supports (rps, "zfhmin");
     case INSN_CLASS_ZFHMIN_INX:
       return (riscv_subset_supports (rps, "zfhmin")
 	      || riscv_subset_supports (rps, "zhinxmin"));
@@ -2966,10 +2648,6 @@ riscv_multi_subset_supports (riscv_parse_subset_t *rps,
 	       && riscv_subset_supports (rps, "q"))
 	      || (riscv_subset_supports (rps, "zhinxmin")
 		  && riscv_subset_supports (rps, "zqinx")));
-    case INSN_CLASS_ZFBFMIN:
-      return riscv_subset_supports (rps, "zfbfmin");
-    case INSN_CLASS_ZFA:
-      return riscv_subset_supports (rps, "zfa");
     case INSN_CLASS_D_AND_ZFA:
       return riscv_subset_supports (rps, "d")
 	     && riscv_subset_supports (rps, "zfa");
@@ -2983,39 +2661,15 @@ riscv_multi_subset_supports (riscv_parse_subset_t *rps,
       return (riscv_subset_supports (rps, "zfh")
 	      || riscv_subset_supports (rps, "zvfh"))
 	     && riscv_subset_supports (rps, "zfa");
-    case INSN_CLASS_ZBA:
-      return riscv_subset_supports (rps, "zba");
-    case INSN_CLASS_ZBB:
-      return riscv_subset_supports (rps, "zbb");
-    case INSN_CLASS_ZBC:
-      return riscv_subset_supports (rps, "zbc");
-    case INSN_CLASS_ZBS:
-      return riscv_subset_supports (rps, "zbs");
-    case INSN_CLASS_ZBKB:
-      return riscv_subset_supports (rps, "zbkb");
-    case INSN_CLASS_ZBKC:
-      return riscv_subset_supports (rps, "zbkc");
-    case INSN_CLASS_ZBKX:
-      return riscv_subset_supports (rps, "zbkx");
     case INSN_CLASS_ZBB_OR_ZBKB:
       return (riscv_subset_supports (rps, "zbb")
 	      || riscv_subset_supports (rps, "zbkb"));
     case INSN_CLASS_ZBC_OR_ZBKC:
       return (riscv_subset_supports (rps, "zbc")
 	      || riscv_subset_supports (rps, "zbkc"));
-    case INSN_CLASS_ZKND:
-      return riscv_subset_supports (rps, "zknd");
-    case INSN_CLASS_ZKNE:
-      return riscv_subset_supports (rps, "zkne");
-    case INSN_CLASS_ZKNH:
-      return riscv_subset_supports (rps, "zknh");
     case INSN_CLASS_ZKND_OR_ZKNE:
       return (riscv_subset_supports (rps, "zknd")
 	      || riscv_subset_supports (rps, "zkne"));
-    case INSN_CLASS_ZKSED:
-      return riscv_subset_supports (rps, "zksed");
-    case INSN_CLASS_ZKSH:
-      return riscv_subset_supports (rps, "zksh");
     case INSN_CLASS_V:
       return (riscv_subset_supports (rps, "v")
 	      || riscv_subset_supports (rps, "zve64x")
@@ -3028,55 +2682,15 @@ riscv_multi_subset_supports (riscv_parse_subset_t *rps,
 	      || riscv_subset_supports (rps, "zve64d")
 	      || riscv_subset_supports (rps, "zve64f")
 	      || riscv_subset_supports (rps, "zve32f"));
-    case INSN_CLASS_ZVABD:
-      return riscv_subset_supports (rps, "zvabd");
-    case INSN_CLASS_ZVBB:
-      return riscv_subset_supports (rps, "zvbb");
-    case INSN_CLASS_ZVBC:
-      return riscv_subset_supports (rps, "zvbc");
-    case INSN_CLASS_ZVFBFMIN:
-      return riscv_subset_supports (rps, "zvfbfmin");
-    case INSN_CLASS_ZVFBFWMA:
-      return riscv_subset_supports (rps, "zvfbfwma");
-    case INSN_CLASS_ZVFBDOTA32F:
-      return riscv_subset_supports (rps, "zvfbdota32f");
-    case INSN_CLASS_ZVFQWBDOTA8F:
-      return riscv_subset_supports (rps, "zvfqwbdota8f");
-    case INSN_CLASS_ZVFQWDOTA8F:
-      return riscv_subset_supports (rps, "zvfqwdota8f");
-    case INSN_CLASS_ZVFWBDOTA16BF:
-      return riscv_subset_supports (rps, "zvfwbdota16bf");
-    case INSN_CLASS_ZVFWDOTA16BF:
-      return riscv_subset_supports (rps, "zvfwdota16bf");
-    case INSN_CLASS_ZVKB:
-      return riscv_subset_supports (rps, "zvkb");
-    case INSN_CLASS_ZVKG:
-      return riscv_subset_supports (rps, "zvkg");
-    case INSN_CLASS_ZVKNED:
-      return riscv_subset_supports (rps, "zvkned");
     case INSN_CLASS_ZVKNHA_OR_ZVKNHB:
       return (riscv_subset_supports (rps, "zvknha")
 	      || riscv_subset_supports (rps, "zvknhb"));
-    case INSN_CLASS_ZVKSED:
-      return riscv_subset_supports (rps, "zvksed");
-    case INSN_CLASS_ZVKSH:
-      return riscv_subset_supports (rps, "zvksh");
-    case INSN_CLASS_ZVQWBDOTA8I:
-      return riscv_subset_supports (rps, "zvqwbdota8i");
-    case INSN_CLASS_ZVQWBDOTA16I:
-      return riscv_subset_supports (rps, "zvqwbdota16i");
     case INSN_CLASS_ZVQWBDOTA8I_OR_ZVQWBDOTA16I:
       return (riscv_subset_supports (rps, "zvqwbdota8i")
 	      || riscv_subset_supports (rps, "zvqwbdota16i"));
-    case INSN_CLASS_ZVQWDOTA8I:
-      return riscv_subset_supports (rps, "zvqwdota8i");
-    case INSN_CLASS_ZVQWDOTA16I:
-      return riscv_subset_supports (rps, "zvqwdota16i");
     case INSN_CLASS_ZVQWDOTA8I_OR_ZVQWDOTA16I:
       return (riscv_subset_supports (rps, "zvqwdota8i")
 	      || riscv_subset_supports (rps, "zvqwdota16i"));
-    case INSN_CLASS_ZCB:
-      return riscv_subset_supports (rps, "zcb");
     case INSN_CLASS_ZCB_AND_ZBB:
       return (riscv_subset_supports (rps, "zcb")
 	      && riscv_subset_supports (rps, "zbb"));
@@ -3086,113 +2700,21 @@ riscv_multi_subset_supports (riscv_parse_subset_t *rps,
     case INSN_CLASS_ZCB_AND_ZMMUL:
       return (riscv_subset_supports (rps, "zcb")
 	      && riscv_subset_supports (rps, "zmmul"));
-    case INSN_CLASS_ZCMOP:
-      return riscv_subset_supports (rps, "zcmop");
-    case INSN_CLASS_ZCMP:
-      return riscv_subset_supports (rps, "zcmp");
-    case INSN_CLASS_ZCMT:
-      return riscv_subset_supports (rps, "zcmt");
     case INSN_CLASS_SMCTR_OR_SSCTR:
       return (riscv_subset_supports (rps, "smctr")
 	      || riscv_subset_supports (rps, "ssctr"));
-    case INSN_CLASS_ZILSD:
-      return riscv_subset_supports (rps, "zilsd");
-    case INSN_CLASS_ZCLSD:
-      return riscv_subset_supports (rps, "zclsd");
-    case INSN_CLASS_SMRNMI:
-      return riscv_subset_supports (rps, "smrnmi");
-    case INSN_CLASS_SVINVAL:
-      return riscv_subset_supports (rps, "svinval");
-    case INSN_CLASS_H:
-      return riscv_subset_supports (rps, "h");
-    case INSN_CLASS_XANDESBFHCVT:
-      return riscv_subset_supports (rps, "xandesbfhcvt");
-    case INSN_CLASS_XANDESVBFHCVT:
-      return riscv_subset_supports (rps, "xandesvbfhcvt");
-    case INSN_CLASS_XANDESVSINTLOAD:
-      return riscv_subset_supports (rps, "xandesvsintload");
-    case INSN_CLASS_XANDESVPACKFPH:
-      return riscv_subset_supports (rps, "xandesvpackfph");
-    case INSN_CLASS_XANDESVDOT:
-      return riscv_subset_supports (rps, "xandesvdot");
-    case INSN_CLASS_XANDESVSINTH:
-      return riscv_subset_supports (rps, "xandesvsinth");
-    case INSN_CLASS_XCVALU:
-      return riscv_subset_supports (rps, "xcvalu");
-    case INSN_CLASS_XCVBI:
-      return riscv_subset_supports (rps, "xcvbi");
-    case INSN_CLASS_XCVBITMANIP:
-      return riscv_subset_supports (rps, "xcvbitmanip");
-    case INSN_CLASS_XCVELW:
-      return riscv_subset_supports (rps, "xcvelw");
-    case INSN_CLASS_XCVMAC:
-      return riscv_subset_supports (rps, "xcvmac");
-    case INSN_CLASS_XCVMEM:
-      return riscv_subset_supports (rps, "xcvmem");
-    case INSN_CLASS_XCVSIMD:
-      return riscv_subset_supports (rps, "xcvsimd");
-    case INSN_CLASS_XTHEADBA:
-      return riscv_subset_supports (rps, "xtheadba");
-    case INSN_CLASS_XTHEADBB:
-      return riscv_subset_supports (rps, "xtheadbb");
-    case INSN_CLASS_XTHEADBS:
-      return riscv_subset_supports (rps, "xtheadbs");
-    case INSN_CLASS_XTHEADCMO:
-      return riscv_subset_supports (rps, "xtheadcmo");
-    case INSN_CLASS_XTHEADCONDMOV:
-      return riscv_subset_supports (rps, "xtheadcondmov");
-    case INSN_CLASS_XTHEADFMEMIDX:
-      return riscv_subset_supports (rps, "xtheadfmemidx");
-    case INSN_CLASS_XTHEADFMV:
-      return riscv_subset_supports (rps, "xtheadfmv");
-    case INSN_CLASS_XTHEADINT:
-      return riscv_subset_supports (rps, "xtheadint");
-    case INSN_CLASS_XTHEADMAC:
-      return riscv_subset_supports (rps, "xtheadmac");
-    case INSN_CLASS_XTHEADMEMIDX:
-      return riscv_subset_supports (rps, "xtheadmemidx");
-    case INSN_CLASS_XTHEADMEMPAIR:
-      return riscv_subset_supports (rps, "xtheadmempair");
-    case INSN_CLASS_XTHEADSYNC:
-      return riscv_subset_supports (rps, "xtheadsync");
-    case INSN_CLASS_XTHEADVECTOR:
-      return riscv_subset_supports (rps, "xtheadvector");
-    case INSN_CLASS_XTHEADVDOT:
-      return riscv_subset_supports (rps, "xtheadvdot");
-    case INSN_CLASS_XXTVARITH:
-      return riscv_subset_supports (rps, "xxtvarith");
-    case INSN_CLASS_XXTVCODER:
-      return riscv_subset_supports (rps, "xxtvcoder");
-    case INSN_CLASS_XTHEADZVAMO:
-      return riscv_subset_supports (rps, "xtheadzvamo");
-    case INSN_CLASS_XVENTANACONDOPS:
-      return riscv_subset_supports (rps, "xventanacondops");
-    case INSN_CLASS_XSFVCP:
-      return riscv_subset_supports (rps, "xsfvcp");
-    case INSN_CLASS_XSFCEASE:
-      return riscv_subset_supports (rps, "xsfcease");
-    case INSN_CLASS_XSFVQMACCQOQ:
-      return riscv_subset_supports (rps, "xsfvqmaccqoq");
-    case INSN_CLASS_XSFVQMACCDOD:
-      return riscv_subset_supports (rps, "xsfvqmaccdod");
-    case INSN_CLASS_XSFVFNRCLIPXFQF:
-      return riscv_subset_supports (rps, "xsfvfnrclipxfqf");
-    case INSN_CLASS_XMIPSCBOP:
-      return riscv_subset_supports (rps, "xmipscbop");
-    case INSN_CLASS_XMIPSCMOV:
-      return riscv_subset_supports (rps, "xmipscmov");
-    case INSN_CLASS_XMIPSEXECTL:
-      return riscv_subset_supports (rps, "xmipsexectl");
-    case INSN_CLASS_XMIPSLSP:
-      return riscv_subset_supports (rps, "xmipslsp");
-    case INSN_CLASS_XSMTVDOT:
-      return riscv_subset_supports (rps, "xsmtvdot");
-    case INSN_CLASS_XSMTVDOTII:
-      return riscv_subset_supports (rps, "xsmtvdotii");
+    case INSN_CLASS_SVINVAL_AND_H:
+      return (riscv_subset_supports (rps, "svinval")
+	      && riscv_subset_supports (rps, "h"));
     case INSN_CLASS_XSMTVDOT_OR_XSMTVDOTII:
       return (riscv_subset_supports (rps, "xsmtvdot")
 	      || riscv_subset_supports (rps, "xsmtvdotii"));
     default:
+      {
+	const char *ext = riscv_insn_class_ext (insn_class);
+	if (ext != NULL)
+	  return riscv_subset_supports (rps, ext);
+      }
       rps->error_handler
         (_("internal: unreachable INSN_CLASS_*"));
       return false;
@@ -3208,22 +2730,6 @@ riscv_multi_subset_supports_ext (riscv_parse_subset_t *rps,
 {
   switch (insn_class)
     {
-    case INSN_CLASS_I:
-      return "i";
-    case INSN_CLASS_ZICBOM:
-      return "zicbom";
-    case INSN_CLASS_ZICBOP:
-      return "zicbop";
-    case INSN_CLASS_ZICBOZ:
-      return "zicboz";
-    case INSN_CLASS_ZICOND:
-      return "zicond";
-    case INSN_CLASS_ZICSR:
-      return "zicsr";
-    case INSN_CLASS_ZIFENCEI:
-      return "zifencei";
-    case INSN_CLASS_ZICFISS:
-      return "zicfiss";
     case INSN_CLASS_ZICFISS_AND_ZCMOP:
       if (!riscv_subset_supports (rps, "zicfiss"))
 	{
@@ -3233,10 +2739,6 @@ riscv_multi_subset_supports_ext (riscv_parse_subset_t *rps,
 	    return "zicfiss";
 	}
       return "zcmop";
-    case INSN_CLASS_ZICFILP:
-      return "zicfilp";
-    case INSN_CLASS_ZIHINTNTL:
-      return "zihintntl";
     case INSN_CLASS_ZIHINTNTL_AND_ZCA:
       if (!riscv_subset_supports (rps, "zihintntl"))
 	{
@@ -3247,20 +2749,8 @@ riscv_multi_subset_supports_ext (riscv_parse_subset_t *rps,
 	}
       else
 	return _("c' or `zca");
-    case INSN_CLASS_ZIHINTPAUSE:
-      return "zihintpause";
-    case INSN_CLASS_ZIMOP:
-      return "zimop";
-    case INSN_CLASS_M:
-      return "m";
     case INSN_CLASS_ZMMUL:
       return _ ("m' or `zmmul");
-    case INSN_CLASS_ZAAMO:
-      return "zaamo";
-    case INSN_CLASS_ZABHA:
-      return "zabha";
-    case INSN_CLASS_ZACAS:
-      return "zacas";
     case INSN_CLASS_ZABHA_AND_ZACAS:
       if (!riscv_subset_supports (rps, "zabha"))
 	{
@@ -3270,18 +2760,6 @@ riscv_multi_subset_supports_ext (riscv_parse_subset_t *rps,
 	    return "zabha";
 	}
       return "zacas";
-    case INSN_CLASS_ZALASR:
-      return "zalasr";
-    case INSN_CLASS_ZALRSC:
-      return "zalrsc";
-    case INSN_CLASS_ZAWRS:
-      return "zawrs";
-    case INSN_CLASS_F:
-      return "f";
-    case INSN_CLASS_D:
-      return "d";
-    case INSN_CLASS_Q:
-      return "q";
     case INSN_CLASS_ZCA:
       return _("c' or `zca");
     case INSN_CLASS_ZCF:
@@ -3296,8 +2774,6 @@ riscv_multi_subset_supports_ext (riscv_parse_subset_t *rps,
       return _("q' or `zqinx");
     case INSN_CLASS_ZFH_INX:
       return _("zfh' or `zhinx");
-    case INSN_CLASS_ZFHMIN:
-      return "zfhmin";
     case INSN_CLASS_ZFHMIN_INX:
       return _("zfhmin' or `zhinxmin");
     case INSN_CLASS_ZFHMIN_AND_D_INX:
@@ -3322,10 +2798,6 @@ riscv_multi_subset_supports_ext (riscv_parse_subset_t *rps,
 	return "zhinxmin";
       else
 	return _("zfhmin' and `q', or `zhinxmin' and `zqinx");
-    case INSN_CLASS_ZFBFMIN:
-      return "zfbfmin";
-    case INSN_CLASS_ZFA:
-      return "zfa";
     case INSN_CLASS_D_AND_ZFA:
       if (!riscv_subset_supports (rps, "d")
 	  && !riscv_subset_supports (rps, "zfa"))
@@ -3361,191 +2833,49 @@ riscv_multi_subset_supports_ext (riscv_parse_subset_t *rps,
 	}
       else
 	return _("zfh' or `zvfh");
-    case INSN_CLASS_ZBA:
-      return "zba";
-    case INSN_CLASS_ZBB:
-      return "zbb";
-    case INSN_CLASS_ZBC:
-      return "zbc";
-    case INSN_CLASS_ZBS:
-      return "zbs";
-    case INSN_CLASS_ZBKB:
-      return "zbkb";
-    case INSN_CLASS_ZBKC:
-      return "zbkc";
-    case INSN_CLASS_ZBKX:
-      return "zbkx";
     case INSN_CLASS_ZBB_OR_ZBKB:
       return _("zbb' or `zbkb");
     case INSN_CLASS_ZBC_OR_ZBKC:
       return _("zbc' or `zbkc");
-    case INSN_CLASS_ZKND:
-      return "zknd";
-    case INSN_CLASS_ZKNE:
-      return "zkne";
-    case INSN_CLASS_ZKNH:
-      return "zknh";
     case INSN_CLASS_ZKND_OR_ZKNE:
       return _("zknd' or `zkne");
-    case INSN_CLASS_ZKSED:
-      return "zksed";
-    case INSN_CLASS_ZKSH:
-      return "zksh";
     case INSN_CLASS_V:
       return _("v' or `zve64x' or `zve32x");
     case INSN_CLASS_ZVE64X:
       return _("v' or `zve64x");
     case INSN_CLASS_ZVEF:
       return _("v' or `zve64d' or `zve64f' or `zve32f");
-    case INSN_CLASS_ZVABD:
-      return _("zvabd");
-    case INSN_CLASS_ZVBB:
-      return _("zvbb");
-    case INSN_CLASS_ZVBC:
-      return _("zvbc");
-    case INSN_CLASS_ZVFBFMIN:
-      return "zvfbfmin";
-    case INSN_CLASS_ZVFBFWMA:
-      return "zvfbfwma";
-    case INSN_CLASS_ZVFBDOTA32F:
-      return "zvfbdota32f";
-    case INSN_CLASS_ZVFQWBDOTA8F:
-      return "zvfqwbdota8f";
-    case INSN_CLASS_ZVFQWDOTA8F:
-      return "zvfqwdota8f";
-    case INSN_CLASS_ZVFWBDOTA16BF:
-      return "zvfwbdota16bf";
-    case INSN_CLASS_ZVFWDOTA16BF:
-      return "zvfwdota16bf";
-    case INSN_CLASS_ZVKB:
-      return _("zvkb");
-    case INSN_CLASS_ZVKG:
-      return _("zvkg");
-    case INSN_CLASS_ZVKNED:
-      return _("zvkned");
     case INSN_CLASS_ZVKNHA_OR_ZVKNHB:
       return _("zvknha' or `zvknhb");
-    case INSN_CLASS_ZVKSED:
-      return _("zvksed");
-    case INSN_CLASS_ZVKSH:
-      return _("zvksh");
-    case INSN_CLASS_ZVQWBDOTA8I:
-      return "zvqwbdota8i";
-    case INSN_CLASS_ZVQWBDOTA16I:
-      return "zvqwbdota16i";
     case INSN_CLASS_ZVQWBDOTA8I_OR_ZVQWBDOTA16I:
       return _("zvqwbdota8i' or `zvqwbdota16i");
-    case INSN_CLASS_ZVQWDOTA8I:
-      return "zvqwdota8i";
-    case INSN_CLASS_ZVQWDOTA16I:
-      return "zvqwdota16i";
     case INSN_CLASS_ZVQWDOTA8I_OR_ZVQWDOTA16I:
       return _("zvqwdota8i' or `zvqwdota16i");
-    case INSN_CLASS_ZCB:
-      return "zcb";
     case INSN_CLASS_ZCB_AND_ZBA:
       return _("zcb' and `zba");
     case INSN_CLASS_ZCB_AND_ZBB:
       return _("zcb' and `zbb");
     case INSN_CLASS_ZCB_AND_ZMMUL:
       return _("zcb' and `zmmul', or `zcb' and `m");
-    case INSN_CLASS_ZCMOP:
-      return "zcmop";
-    case INSN_CLASS_ZCMP:
-      return "zcmp";
-    case INSN_CLASS_ZCMT:
-      return "zcmt";
     case INSN_CLASS_SMCTR_OR_SSCTR:
       return _("smctr' or `ssctr");
-    case INSN_CLASS_ZILSD:
-     return "zilsd";
-    case INSN_CLASS_ZCLSD:
-      return "zclsd";
-    case INSN_CLASS_SMRNMI:
-      return "smrnmi";
-    case INSN_CLASS_SVINVAL:
-      return "svinval";
-    case INSN_CLASS_H:
-      return _("h");
-    case INSN_CLASS_XANDESBFHCVT:
-      return "xandesbfhcvt";
-    case INSN_CLASS_XANDESVBFHCVT:
-      return "xandesvbfhcvt";
-    case INSN_CLASS_XANDESVSINTLOAD:
-      return "xandesvsintload";
-    case INSN_CLASS_XANDESVPACKFPH:
-      return "xandesvpackfph";
-    case INSN_CLASS_XANDESVDOT:
-      return "xandesvdot";
-    case INSN_CLASS_XANDESVSINTH:
-      return "xandesvsinth";
-    case INSN_CLASS_XCVALU:
-      return "xcvalu";
-    case INSN_CLASS_XCVBI:
-      return "xcvbi";
-    case INSN_CLASS_XCVBITMANIP:
-      return "xcvbitmanip";
-    case INSN_CLASS_XCVELW:
-      return "xcvelw";
-    case INSN_CLASS_XCVMAC:
-      return "xcvmac";
-    case INSN_CLASS_XCVMEM:
-      return "xcvmem";
-    case INSN_CLASS_XCVSIMD:
-      return "xcvsimd";
-    case INSN_CLASS_XTHEADBA:
-      return "xtheadba";
-    case INSN_CLASS_XTHEADBB:
-      return "xtheadbb";
-    case INSN_CLASS_XTHEADBS:
-      return "xtheadbs";
-    case INSN_CLASS_XTHEADCMO:
-      return "xtheadcmo";
-    case INSN_CLASS_XTHEADCONDMOV:
-      return "xtheadcondmov";
-    case INSN_CLASS_XTHEADFMEMIDX:
-      return "xtheadfmemidx";
-    case INSN_CLASS_XTHEADFMV:
-      return "xtheadfmv";
-    case INSN_CLASS_XTHEADINT:
-      return "xtheadint";
-    case INSN_CLASS_XTHEADMAC:
-      return "xtheadmac";
-    case INSN_CLASS_XTHEADMEMIDX:
-      return "xtheadmemidx";
-    case INSN_CLASS_XTHEADMEMPAIR:
-      return "xtheadmempair";
-    case INSN_CLASS_XTHEADSYNC:
-      return "xtheadsync";
-    case INSN_CLASS_XTHEADVECTOR:
-      return "xtheadvector";
-    case INSN_CLASS_XTHEADVDOT:
-      return "xtheadvdot";
-    case INSN_CLASS_XXTVARITH:
-      return "xxtvarith";
-    case INSN_CLASS_XXTVCODER:
-      return "xxtvcoder";
-    case INSN_CLASS_XTHEADZVAMO:
-      return "xtheadzvamo";
-    case INSN_CLASS_XVENTANACONDOPS:
-      return "xventanacondops";
-    case INSN_CLASS_XSFVCP:
-      return "xsfvcp";
-    case INSN_CLASS_XSFCEASE:
-      return "xsfcease";
-    case INSN_CLASS_XSFVQMACCQOQ:
-      return "xsfvqmaccqoq";
-    case INSN_CLASS_XSFVQMACCDOD:
-      return "xsfvqmaccdod";
-    case INSN_CLASS_XSFVFNRCLIPXFQF:
-      return "xsfvfnrclipxfqf";
-    case INSN_CLASS_XSMTVDOT:
-      return "xsmtvdot";
-    case INSN_CLASS_XSMTVDOTII:
-      return "xsmtvdotii";
+    case INSN_CLASS_SVINVAL_AND_H:
+      if (!riscv_subset_supports (rps, "svinval"))
+	{
+	  if (!riscv_subset_supports (rps, "h"))
+	    return _("svinval' and `h");
+	  else
+	    return "svinval";
+	}
+      return "h";
     case INSN_CLASS_XSMTVDOT_OR_XSMTVDOTII:
       return _("xsmtvdot' or `xsmtvdotii");
     default:
+      {
+	const char *ext = riscv_insn_class_ext (insn_class);
+	if (ext != NULL)
+	  return ext;
+      }
       rps->error_handler
         (_("internal: unreachable INSN_CLASS_*"));
       return NULL;
@@ -3557,43 +2887,21 @@ riscv_multi_subset_supports_ext (riscv_parse_subset_t *rps,
 void
 riscv_print_extensions (void)
 {
-  /* Record the previous printed extension.
-     Print the current one if they are not the same.  */
-  const struct riscv_supported_ext *cur = NULL, *prev = NULL;
-  int i, j;
+  int id;
 
   printf ("All available -march extensions for RISC-V:");
 
-  for (i = 0; riscv_all_supported_ext[i] != NULL; i++)
+  for (id = RISCV_EXT_NONE + 1; id < RISCV_EXT_COUNT; id++)
     {
-      const struct riscv_supported_ext *exts = riscv_all_supported_ext[i];
-      prev = NULL;
-      for (j = 0; exts[j].name != NULL; j++)
-	{
-	  cur = &exts[j];
-	  /* Unclear version information, skip.  */
-	  if (cur->isa_spec_class == ISA_SPEC_CLASS_NONE
-	      || cur->major_version == RISCV_UNKNOWN_VERSION
-	      || cur->minor_version == RISCV_UNKNOWN_VERSION)
-	    continue;
+      const struct riscv_supported_ext *ext = &riscv_supported_exts[id];
 
-	  /* Same extension.  */
-	  if (prev && strcmp (prev->name, cur->name) == 0)
-	    {
-	      /* Same version, skip.  */
-	      if (prev->major_version == cur->major_version
-		  && prev->minor_version == cur->minor_version)
-		continue;
-	      /* Different version, print version with comma.  */
-	      else
-		printf (", %d.%d", cur->major_version, cur->minor_version);
-	    }
-	  /* Different extension, print extension and version with newline.  */
-	  else
-	    printf ("\n\t%-40s%d.%d", cur->name, cur->major_version,
-		    cur->minor_version);
-	  prev = &exts[j];
-	}
+      /* Unclear version information, skip.  */
+      if (ext->major_version == RISCV_UNKNOWN_VERSION
+	  || ext->minor_version == RISCV_UNKNOWN_VERSION)
+	continue;
+
+      printf ("\n\t%-40s%d.%d", ext->name, ext->major_version,
+	      ext->minor_version);
     }
   printf ("\n");
 }
@@ -3829,9 +3137,9 @@ riscv_merge_arch_attr_info (bfd *ibfd, char *in_arch, char *out_arch,
   unsigned xlen_in, xlen_out;
 
   riscv_parse_subset_t riscv_rps_ld_in =
-    {&in_subsets, _bfd_error_handler, &xlen_in, NULL, false};
+    {&in_subsets, _bfd_error_handler, &xlen_in, false, false};
   riscv_parse_subset_t riscv_rps_ld_out =
-    {&out_subsets, _bfd_error_handler, &xlen_out, NULL, false};
+    {&out_subsets, _bfd_error_handler, &xlen_out, false, false};
 
   if (in_arch == NULL && out_arch == NULL)
     return NULL;
@@ -3886,7 +3194,7 @@ riscv_merge_arch_attr_info (bfd *ibfd, char *in_arch, char *out_arch,
   /* Add the implicit subsets implied by the merged subset list, then
      check if the result is conflicting.  */
   riscv_parse_subset_t riscv_rps_ld_merged =
-    {&merged_subsets, _bfd_error_handler, &xlen_in, NULL, false};
+    {&merged_subsets, _bfd_error_handler, &xlen_in, false, false};
   riscv_parse_add_implicit_subsets (&riscv_rps_ld_merged);
   if (!riscv_parse_check_conflicts (&riscv_rps_ld_merged))
     goto cleanup;
@@ -3907,6 +3215,59 @@ riscv_merge_arch_attr_info (bfd *ibfd, char *in_arch, char *out_arch,
   return result;
 }
 
+/* Check that the integer attribute NAME in IBFD is in the inclusive
+   range MIN to MAX.  */
+
+static bool
+riscv_check_attr_range (bfd *ibfd, const char *name, unsigned int value,
+			unsigned int min, unsigned int max)
+{
+  if (value >= min && value <= max)
+    return true;
+
+  _bfd_error_handler (_("%pB: invalid RISC-V %s value %u"),
+		      ibfd, name, value);
+  bfd_set_error (bfd_error_bad_value);
+  return false;
+}
+
+/* Merge the atomic ABI of IBFD into *OUT_ABI.  */
+
+static bool
+riscv_merge_atomic_abi (bfd *ibfd, unsigned int *out_abi)
+{
+  static const char *const atomic_abi_names[] =
+    {
+      [RISCV_ATOMIC_ABI_UNKNOWN] = "UNKNOWN",
+      [RISCV_ATOMIC_ABI_A6C] = "A6C",
+      [RISCV_ATOMIC_ABI_A6S] = "A6S",
+      [RISCV_ATOMIC_ABI_A7] = "A7"
+    };
+  const obj_attribute *in_attr = elf_known_obj_attributes_proc (ibfd);
+  unsigned int in_abi = in_attr[Tag_RISCV_atomic_abi].i;
+
+  if (!riscv_check_attr_range (ibfd, _("atomic ABI"), in_abi,
+			       RISCV_ATOMIC_ABI_UNKNOWN, RISCV_ATOMIC_ABI_A7))
+    return false;
+
+  /* UNKNOWN is neutral, and A6S is compatible with either ABI.  */
+  if (in_abi == RISCV_ATOMIC_ABI_UNKNOWN || in_abi == *out_abi)
+    return true;
+  if (*out_abi == RISCV_ATOMIC_ABI_UNKNOWN
+      || *out_abi == RISCV_ATOMIC_ABI_A6S)
+    *out_abi = in_abi;
+  else if (in_abi != RISCV_ATOMIC_ABI_A6S)
+    {
+      _bfd_error_handler
+	(_("%pB: incompatible RISC-V atomic ABIs (%s and %s)"),
+	 ibfd, atomic_abi_names[in_abi], atomic_abi_names[*out_abi]);
+      bfd_set_error (bfd_error_bad_value);
+      return false;
+    }
+
+  return true;
+}
+
 /* Merge object attributes from IBFD into output_bfd of INFO.
    Raise an error if there are conflicting attributes.  */
 
@@ -3918,7 +3279,6 @@ riscv_merge_attributes (bfd *ibfd, struct bfd_link_info *info,
   obj_attribute *in_attr;
   obj_attribute *out_attr;
   bool result = true;
-  bool priv_attrs_merged = false;
   const char *sec_name = get_elf_backend_data (ibfd)->obj_attrs_section;
   unsigned int i;
 
@@ -3932,12 +3292,31 @@ riscv_merge_attributes (bfd *ibfd, struct bfd_link_info *info,
   if (bfd_get_section_by_name (ibfd, sec_name) == NULL)
     return true;
 
-  if (!elf_known_obj_attributes_proc (obfd)[0].i)
+  in_attr = elf_known_obj_attributes_proc (ibfd);
+  out_attr = elf_known_obj_attributes_proc (obfd);
+
+  /* The first architecture string is copied without merging.  Check it
+     too, since it may come from an assembler that accepted conflicts.  */
+  if (in_attr[Tag_RISCV_arch].s && !out_attr[Tag_RISCV_arch].s)
+    {
+      unsigned int xlen;
+      riscv_subset_list_t subsets = { 0 };
+      riscv_parse_subset_t rps = {
+	.subset_list = &subsets,
+	.error_handler = _bfd_error_handler,
+	.xlen = &xlen
+      };
+      bool valid = riscv_parse_subset (&rps, in_attr[Tag_RISCV_arch].s);
+
+      riscv_release_subset_list (&subsets);
+      if (!valid)
+	return false;
+    }
+
+  if (!out_attr[0].i)
     {
       /* This is the first object.  Copy the attributes.  */
       _bfd_elf_copy_obj_attributes (ibfd, obfd);
-
-      out_attr = elf_known_obj_attributes_proc (obfd);
 
       /* Use the Tag_null value to indicate the attributes have been
 	 initialized.  */
@@ -3947,6 +3326,13 @@ riscv_merge_attributes (bfd *ibfd, struct bfd_link_info *info,
 	{
 	  switch (i)
 	    {
+	    /* The privileged spec tags are deprecated, drop them.  */
+	    case Tag_RISCV_priv_spec:
+	    case Tag_RISCV_priv_spec_minor:
+	    case Tag_RISCV_priv_spec_revision:
+	      out_attr[i].i = 0;
+	      break;
+
 	    case Tag_RISCV_unaligned_access:
 	      if (out_attr[i].i <= 1)
 		break;
@@ -3968,14 +3354,17 @@ riscv_merge_attributes (bfd *ibfd, struct bfd_link_info *info,
 		 ibfd);
 	      out_attr[i].i = 0;
 	      break;
+
+	    case Tag_RISCV_atomic_abi:
+	      /* Merge the first input into the neutral ABI.  */
+	      out_attr[i].i = RISCV_ATOMIC_ABI_UNKNOWN;
+	      result &= riscv_merge_atomic_abi (ibfd, &out_attr[i].i);
+	      break;
 	    }
 	}
 
-      return true;
+      return result;
     }
-
-  in_attr = elf_known_obj_attributes_proc (ibfd);
-  out_attr = elf_known_obj_attributes_proc (obfd);
 
   for (i = LEAST_KNOWN_OBJ_ATTRIBUTE; i < NUM_KNOWN_OBJ_ATTRIBUTES; i++)
     {
@@ -4003,59 +3392,10 @@ riscv_merge_attributes (bfd *ibfd, struct bfd_link_info *info,
 	  }
 	break;
 
+      /* The privileged spec tags are deprecated, ignore them.  */
       case Tag_RISCV_priv_spec:
       case Tag_RISCV_priv_spec_minor:
       case Tag_RISCV_priv_spec_revision:
-	/* If we have handled the privileged elf attributes, then skip it.  */
-	if (!priv_attrs_merged)
-	  {
-	    unsigned int Tag_a = Tag_RISCV_priv_spec;
-	    unsigned int Tag_b = Tag_RISCV_priv_spec_minor;
-	    unsigned int Tag_c = Tag_RISCV_priv_spec_revision;
-	    enum riscv_spec_class in_priv_spec = PRIV_SPEC_CLASS_NONE;
-	    enum riscv_spec_class out_priv_spec = PRIV_SPEC_CLASS_NONE;
-
-	    /* Get the privileged spec class from elf attributes.  */
-	    riscv_get_priv_spec_class_from_numbers (in_attr[Tag_a].i,
-						    in_attr[Tag_b].i,
-						    in_attr[Tag_c].i,
-						    &in_priv_spec);
-	    riscv_get_priv_spec_class_from_numbers (out_attr[Tag_a].i,
-						    out_attr[Tag_b].i,
-						    out_attr[Tag_c].i,
-						    &out_priv_spec);
-
-	    /* Allow to link the object without the privileged specs.  */
-	    if (out_priv_spec == PRIV_SPEC_CLASS_NONE)
-	      {
-		out_attr[Tag_a].i = in_attr[Tag_a].i;
-		out_attr[Tag_b].i = in_attr[Tag_b].i;
-		out_attr[Tag_c].i = in_attr[Tag_c].i;
-	      }
-	    else if (in_priv_spec != PRIV_SPEC_CLASS_NONE
-		     && in_priv_spec != out_priv_spec)
-	      {
-		/* The abandoned privileged spec v1.9.1 can not be linked with
-		   others since the conflicts.  Keep the check since compatible
-		   issue.  */
-		if (in_priv_spec == PRIV_SPEC_CLASS_1P9P1
-		    || out_priv_spec == PRIV_SPEC_CLASS_1P9P1)
-		  {
-		    _bfd_error_handler
-		      (_("warning: privileged spec version 1.9.1 can not be "
-			 "linked with other spec versions"));
-		  }
-
-		/* Update the output privileged spec to the newest one.  */
-		if (in_priv_spec > out_priv_spec)
-		  {
-		    out_attr[Tag_a].i = in_attr[Tag_a].i;
-		    out_attr[Tag_b].i = in_attr[Tag_b].i;
-		    out_attr[Tag_c].i = in_attr[Tag_c].i;
-		  }
-	      }
-	    priv_attrs_merged = true;
-	  }
 	break;
 
       case Tag_RISCV_unaligned_access:
@@ -4084,6 +3424,10 @@ riscv_merge_attributes (bfd *ibfd, struct bfd_link_info *info,
 	       ibfd, in_attr[i].i, out_attr[i].i);
 	    result = false;
 	  }
+	break;
+
+      case Tag_RISCV_atomic_abi:
+	result &= riscv_merge_atomic_abi (ibfd, &out_attr[i].i);
 	break;
 
       default:

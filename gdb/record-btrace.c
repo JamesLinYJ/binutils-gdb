@@ -47,6 +47,7 @@
 #include <forward_list>
 #include "objfiles.h"
 #include "interps.h"
+#include <utility>
 
 static const target_info record_btrace_target_info = {
   "record-btrace",
@@ -69,8 +70,6 @@ public:
 
   void detach (inferior *inf, int from_tty) override
   { record_detach (this, inf, from_tty); }
-
-  void disconnect (const char *, int) override;
 
   void mourn_inferior () override
   { record_mourn_inferior (this); }
@@ -427,21 +426,6 @@ record_btrace_target::stop_recording ()
   return is_replaying;
 }
 
-/* The disconnect method of target record-btrace.  */
-
-void
-record_btrace_target::disconnect (const char *args,
-				  int from_tty)
-{
-  struct target_ops *beneath = this->beneath ();
-
-  /* Do not stop recording, just clean up GDB side.  */
-  current_inferior ()->unpush_target (this);
-
-  /* Forward disconnect.  */
-  beneath->disconnect (args, from_tty);
-}
-
 /* The close method of target record-btrace.  */
 
 void
@@ -453,11 +437,6 @@ record_btrace_target::close ()
   /* Make sure automatic recording gets disabled even if we did not stop
      recording before closing the record-btrace target.  */
   record_btrace_auto_disable ();
-
-  /* We should have already stopped recording.
-     Tear down btrace in case we have not.  */
-  for (thread_info &tp : current_inferior ()->non_exited_threads ())
-    btrace_teardown (&tp);
 }
 
 /* The async method of target record-btrace.  */
@@ -1542,8 +1521,7 @@ record_btrace_target::insert_breakpoint (struct gdbarch *gdbarch,
 
   /* Inserting breakpoints requires accessing memory.  Allow it for the
      duration of this function.  */
-  old = replay_memory_access;
-  replay_memory_access = replay_memory_access_read_write;
+  old = std::exchange (replay_memory_access, replay_memory_access_read_write);
 
   ret = 0;
   try
@@ -1572,8 +1550,7 @@ record_btrace_target::remove_breakpoint (struct gdbarch *gdbarch,
 
   /* Removing breakpoints requires accessing memory.  Allow it for the
      duration of this function.  */
-  old = replay_memory_access;
-  replay_memory_access = replay_memory_access_read_write;
+  old = std::exchange (replay_memory_access, replay_memory_access_read_write);
 
   ret = 0;
   try

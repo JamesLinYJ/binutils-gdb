@@ -18,6 +18,7 @@
    along with this program.  If not, see <http://www.gnu.org/licenses/>.  */
 
 
+#include "ada-exp-parser.h"
 #include "event-top.h"
 #include "exceptions.h"
 #include "extract-store-integer.h"
@@ -2583,8 +2584,8 @@ decode_constrained_packed_array (struct value *arr)
      sizes.  */
   const gdb_byte *valaddr = arr->contents_for_printing ().data ();
   CORE_ADDR address = arr->address ();
-  gdb::array_view<const gdb_byte> view
-    = gdb::make_array_view (valaddr, type->length ());
+  gdb::span<const gdb_byte> view
+    = gdb::make_span (valaddr, type->length ());
   type = resolve_dynamic_type (type, view, address);
   recursively_update_array_bitsize (type);
 
@@ -4029,6 +4030,57 @@ ada_type_match_arrays (struct type *ftype, struct type *atype)
   return ada_type_match (f_elt_type, a_elt_type);
 }
 
+/* Helper for ada_type_match that checks that two record types are
+   compatible.  As with that function, FTYPE is the formal type and
+   ATYPE is the actual type.
+
+   Note that it is ok if this function is not precise, as long as
+   there aren't too many false negatives.  That is, it's better to
+   return 'true', because that will result in a menu being presented
+   to the user.  */
+
+static bool
+ada_type_match_records (type *ftype, type *atype)
+{
+  /* In the case of tagged types, we look through the parent types;
+     hence the loop.  */
+  while (atype != nullptr)
+    {
+      if (ftype == atype)
+	return true;
+
+      /* Note that the formal type might be dynamic in some way.  So,
+	 the checks we can do easily are fairly limited.  However, in
+	 Ada simply checking the name should be sufficient, because
+	 Ada doesn't allow anonymous record types; nor does it allow
+	 two record types with the same name.  And, if this is somehow
+	 violated (through shared library shenanigans or something),
+	 then it's fine to conservatively return 'true'.  Note we use
+	 the safe name here, because although Ada doesn't allow
+	 anonymous types, with a little effort the user could arrange
+	 for any type as the actual type.  */
+      if (streq (ftype->safe_name (), atype->safe_name ()))
+	return true;
+
+      /* Currently, gdb does not implement dispatching calls, and
+	 class-wide types aren't well-represented in the DWARF anyway.
+	 So as a heuristic, return true if the formal type is a parent
+	 of the actual type.  This works out OK because gdb finds the
+	 true runtime type of the actual parameter.
+
+	 This could be improved by further examining the overload set
+	 for a best match.  However this isn't done today, which is
+	 why the heuristic is needed.  */
+      if (!ada_is_tagged_type (atype, false))
+	break;
+
+      /* If this returns nullptr, the loop will stop.  */
+      atype = ada_parent_type (atype);
+    }
+
+  return false;
+}
+
 /* Return non-zero if formal type FTYPE matches actual type ATYPE.
    The term "match" here is rather loose.  The match is heuristic and
    liberal -- while it tries to reject matches that are obviously
@@ -4045,6 +4097,10 @@ ada_type_match (struct type *ftype, struct type *atype)
     ftype = ada_check_typedef (ftype->target_type ());
   if (atype->code () == TYPE_CODE_REF)
     atype = ada_check_typedef (atype->target_type ());
+
+  /* Also remove aligner types.  */
+  ftype = ada_aligned_type (ftype);
+  atype = ada_aligned_type (atype);
 
   switch (ftype->code ())
     {
@@ -4074,7 +4130,8 @@ ada_type_match (struct type *ftype, struct type *atype)
     case TYPE_CODE_STRUCT:
       if (!ada_is_array_descriptor_type (ftype))
 	return (atype->code () == TYPE_CODE_STRUCT
-		&& !ada_is_array_descriptor_type (atype));
+		&& !ada_is_array_descriptor_type (atype)
+		&& ada_type_match_records (ftype, atype));
 
       [[fallthrough]];
     case TYPE_CODE_ARRAY:
@@ -4649,7 +4706,7 @@ ada_convert_actual (struct value *actual, struct type *formal_type0)
 
 	      actual_type = ada_check_typedef (actual->type ());
 	      val = value::allocate (actual_type);
-	      copy (actual->contents (), val->contents_raw ());
+	      gdb::copy (actual->contents (), val->contents_raw ());
 	      actual = ensure_lval (val);
 	    }
 	  result = value_addr (actual);
@@ -6303,9 +6360,9 @@ value_tag_from_contents_and_address (struct type *type,
   int tag_byte_offset;
   struct type *tag_type;
 
-  gdb::array_view<const gdb_byte> contents;
+  gdb::span<const gdb_byte> contents;
   if (valaddr != nullptr)
-    contents = gdb::make_array_view (valaddr, type->length ());
+    contents = gdb::make_span (valaddr, type->length ());
   struct type *resolved_type = resolve_dynamic_type (type, contents, address);
   if (find_struct_field ("_tag", resolved_type, 0, &tag_type, &tag_byte_offset,
 			 NULL, NULL, NULL))
@@ -7885,10 +7942,11 @@ ada_template_to_fixed_record_type_1 (struct type *type,
   if (type->length () <= 0)
     {
       if (rtype->name ())
-	warning (_("Invalid type size for `%s' detected: %s."),
+	warning (_("Invalid type size for \"%s\" detected: %s."),
 		 rtype->name (), pulongest (type->length ()));
       else
-	warning (_("Invalid type size for <unnamed> detected: %s."),
+	warning (_("Invalid type size for %ps detected: %s."),
+		 styled_string (metadata_style.style (), "<unnamed>"),
 		 pulongest (type->length ()));
     }
   else
@@ -9146,7 +9204,7 @@ ada_promote_array_of_integrals (struct type *type, struct value *val)
     error (_("unable to determine array bounds"));
 
   value *res = value::allocate (type);
-  gdb::array_view<gdb_byte> res_contents = res->contents_writeable ();
+  gdb::span<gdb_byte> res_contents = res->contents_writeable ();
 
   /* Promote each array element.  */
   for (i = 0; i < hi - lo + 1; i++)
@@ -9154,7 +9212,8 @@ ada_promote_array_of_integrals (struct type *type, struct value *val)
       struct value *elt = value_cast (elt_type, value_subscript (val, lo + i));
       int elt_len = elt_type->length ();
 
-      copy (elt->contents_all (), res_contents.slice (elt_len * i, elt_len));
+      gdb::copy (elt->contents_all (),
+		 res_contents.subspan (elt_len * i, elt_len));
     }
 
   return res;
@@ -11233,7 +11292,7 @@ ada_funcall_operation::evaluate (struct type *expect_type,
 	  type = ada_check_typedef (type->target_type ());
 	  break;
 	default:
-	  error (_("cannot subscript or call something of type `%s'"),
+	  error (_("cannot subscript or call something of type \"%s\""),
 		 ada_type_name (callee->type ()));
 	  break;
 	}
@@ -12426,7 +12485,7 @@ ada_catchpoint::print_one (const bp_location **last_loc) const
       case ada_catch_exception:
 	if (!m_excep_string.empty ())
 	  {
-	    std::string msg = string_printf (_("`%s' Ada exception"),
+	    std::string msg = string_printf (_("\"%s\" Ada exception"),
 					     m_excep_string.c_str ());
 
 	    uiout->field_string ("what", msg);
@@ -12444,7 +12503,7 @@ ada_catchpoint::print_one (const bp_location **last_loc) const
 	if (!m_excep_string.empty ())
 	  {
 	    uiout->field_fmt ("what",
-			      _("`%s' Ada exception handlers"),
+			      _("\"%s\" Ada exception handlers"),
 			      m_excep_string.c_str ());
 	  }
 	else
@@ -12481,7 +12540,7 @@ ada_catchpoint::print_mention () const
       case ada_catch_exception:
 	if (!m_excep_string.empty ())
 	  {
-	    std::string info = string_printf (_("`%s' Ada exception"),
+	    std::string info = string_printf (_("\"%s\" Ada exception"),
 					      m_excep_string.c_str ());
 	    uiout->text (info);
 	  }
@@ -12497,7 +12556,7 @@ ada_catchpoint::print_mention () const
 	if (!m_excep_string.empty ())
 	  {
 	    std::string info
-	      = string_printf (_("`%s' Ada exception handlers"),
+	      = string_printf (_("\"%s\" Ada exception handlers"),
 			       m_excep_string.c_str ());
 	    uiout->text (info);
 	  }
@@ -12594,7 +12653,7 @@ catch_ada_exception_command_split (const char *args,
       args = skip_spaces (args);
 
       if (args[0] == '\0')
-	error (_("Condition missing after `if' keyword"));
+	error (_("Condition missing after \"if\" keyword"));
       *cond_string = args;
 
       args += strlen (args);
@@ -12870,7 +12929,7 @@ catch_ada_assert_command_split (const char *args, std::string &cond_string)
       args += 2;
       args = skip_spaces (args);
       if (args[0] == '\0')
-	error (_("condition missing after `if' keyword"));
+	error (_("condition missing after \"if\" keyword"));
       cond_string.assign (args);
     }
 

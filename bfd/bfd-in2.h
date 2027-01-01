@@ -1,8 +1,9 @@
 /* DO NOT EDIT!  -*- buffer-read-only: t -*-  This file is automatically
    generated from "bfd-in.h", "libbfd.c", "hash.c", "section.c",
-   "syms.c", "archive.c", "archures.c", "bfd.c", "bfdio.c", "cache.c",
-   "compress.c", "corefile.c", "format.c", "linker.c", "opncls.c",
-   "reloc.c", "simple.c", "stab-syms.c", "stabs.c" and "targets.c".
+   "syms.c", "archive.c", "archures.c", "bfd.c", "bfd_print.c",
+   "bfdio.c", "cache.c", "compress.c", "corefile.c", "format.c",
+   "linker.c", "opncls.c", "reloc.c", "simple.c", "stab-syms.c",
+   "stabs.c" and "targets.c".
    Run "make headers" in your build bfd/ to regenerate.  */
 
 /* Main header file for the bfd library -- portable access to object files.
@@ -1416,6 +1417,7 @@ enum bfd_architecture
 #define bfd_mach_mips4400              4400
 #define bfd_mach_mips4600              4600
 #define bfd_mach_mips4650              4650
+#define bfd_mach_mips_tx49             4900 /* Toshiba TX49 */
 #define bfd_mach_mips5000              5000
 #define bfd_mach_mips5400              5400
 #define bfd_mach_mips5500              5500
@@ -2661,8 +2663,8 @@ void bfd_perror (const char *message);
 typedef void (*bfd_error_handler_type) (const char *, va_list);
 
 typedef int (*bfd_print_callback) (void *, const char *, ...);
-void bfd_print_error (bfd_print_callback print_func,
-    void *stream, const char *fmt, va_list ap);
+void bfd_print_error (bfd_print_callback print_func, void *stream,
+    const char *fmt, va_list ap);
 
 void _bfd_error_handler (const char *fmt, ...) ATTRIBUTE_PRINTF_1;
 
@@ -2849,6 +2851,20 @@ bfd_vma bfd_emul_get_commonpagesize (const char *);
 char *bfd_demangle (bfd *, const char *, int);
 
 asymbol *bfd_group_signature (asection *group, asymbol **isympp);
+
+/* Extracted from bfd_print.c.  */
+int bfd_print (bfd_print_callback print_func, void *stream,
+    const char *fmt, va_list ap) ATTRIBUTE_PRINTF(3, 0);
+
+int bfd_fprintf (void *stream, const char *fmt, ...) ATTRIBUTE_PRINTF_2;
+
+int bfd_printf (const char *fmt, ...) ATTRIBUTE_PRINTF_1;
+
+int bfd_snprintf (char *buf, size_t size, const char *fmt, ...)
+ATTRIBUTE_PRINTF_3;
+
+int bfd_vsnprintf (char *buf, size_t size, const char *fmt, va_list ap)
+ATTRIBUTE_PRINTF(3, 0);
 
 /* Extracted from bfdio.c.  */
 bfd_size_type bfd_read (void *, bfd_size_type, bfd *)
@@ -6196,6 +6212,12 @@ enum bfd_reloc_code_real
      by such a difference, which DWARF 5 location and range lists produce
      for virtually every function.  */
   BFD_RELOC_XTENSA_PDIFF_ULEB128,
+
+  /* Xtensa 32-bit absolute address, computed as S + A with the addend taken
+     only from the r_addend field.  Unlike R_XTENSA_32, to which BFD_RELOC_32
+     maps and which is partial_inplace, the contents of the relocated word do
+     not contribute to the result.  */
+  BFD_RELOC_XTENSA_32_ABS,
 
   /* 8 bit signed offset in (ix+d) or (iy+d).  */
   BFD_RELOC_Z80_DISP8,

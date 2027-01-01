@@ -2708,7 +2708,7 @@ rs6000_register_to_value (const frame_info_ptr &frame,
   regnum = ieee_128_float_regnum_adjust (gdbarch, type, regnum);
 
   auto from_view
-    = gdb::make_array_view (from, register_size (gdbarch, regnum));
+    = gdb::make_span (from, register_size (gdbarch, regnum));
   frame_info_ptr next_frame = get_next_frame_sentinel_okay (frame);
   if (!get_frame_register_bytes (next_frame, regnum, 0, from_view, optimizedp,
 				 unavailablep))
@@ -2737,7 +2737,7 @@ rs6000_value_to_register (const frame_info_ptr &frame,
 
   struct type *to_type = builtin_type (gdbarch)->builtin_double;
   target_float_convert (from, type, to, to_type);
-  auto to_view = gdb::make_array_view (to, to_type->length ());
+  auto to_view = gdb::make_span (to, to_type->length ());
   put_frame_register (get_next_frame_sentinel_okay (frame), regnum, to_view);
 }
 
@@ -7553,7 +7553,7 @@ rs6000_gdbarch_init (struct gdbarch_info info, struct gdbarch_list *arches)
   int have_tar = 0, have_ebb = 0, have_pmu = 0, have_htm_spr = 0;
   int have_htm_core = 0, have_htm_fpu = 0, have_htm_altivec = 0;
   int have_htm_vsx = 0, have_htm_ppr = 0, have_htm_dscr = 0;
-  int have_htm_tar = 0;
+  int have_htm_tar = 0, have_dmr = 0;
   int tdesc_wordsize = -1;
   const struct target_desc *tdesc = info.target_desc;
   tdesc_arch_data_up tdesc_data;
@@ -7882,6 +7882,27 @@ rs6000_gdbarch_init (struct gdbarch_info info, struct gdbarch_list *arches)
 	}
       else
 	have_ebb = 0;
+
+      /* Dense Math Registers (DMR).  */
+      feature = tdesc_find_feature (tdesc, "org.gnu.gdb.power.dmr");
+      if (feature != NULL)
+	{
+	  static const char *const dmr_regs[] = {
+	    "dmr0", "dmr1", "dmr2", "dmr3", "dmr4", "dmr5",
+	    "dmr6", "dmr7"
+	  };
+
+	  valid_p = 1;
+	  for (i = 0; i < ARRAY_SIZE (dmr_regs); i++)
+	    valid_p &= tdesc_numbered_register (feature, tdesc_data.get (),
+						PPC_DMR0_REGNUM + i,
+						dmr_regs[i]);
+	  if (!valid_p)
+	    return NULL;
+	  have_dmr = 1;
+	}
+      else
+	have_dmr = 0;
 
       /* Subset of the ISA 2.07 Performance Monitor Registers provided
 	 by Linux.  */
@@ -8290,6 +8311,7 @@ rs6000_gdbarch_init (struct gdbarch_info info, struct gdbarch_list *arches)
   tdep->ppc_siar_regnum = have_pmu ? PPC_SIAR_REGNUM : -1;
   tdep->ppc_sdar_regnum = have_pmu ? PPC_SDAR_REGNUM : -1;
   tdep->ppc_sier_regnum = have_pmu ? PPC_SIER_REGNUM : -1;
+  tdep->ppc_dmr0_regnum = have_dmr ? PPC_DMR0_REGNUM : -1;
 
   tdep->have_htm_spr = have_htm_spr;
   tdep->have_htm_core = have_htm_core;
@@ -8419,7 +8441,7 @@ rs6000_gdbarch_init (struct gdbarch_info info, struct gdbarch_list *arches)
   /* Frame handling.  */
   dwarf2_frame_set_init_reg (gdbarch, ppc_dwarf2_frame_init_reg);
 
-  /* Setup displaced stepping.  */
+  /* Set up displaced stepping.  */
   set_gdbarch_displaced_step_copy_insn (gdbarch,
 					ppc_displaced_step_copy_insn);
   set_gdbarch_displaced_step_hw_singlestep (gdbarch,

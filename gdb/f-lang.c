@@ -28,6 +28,7 @@
 #include "varobj.h"
 #include "gdbcore.h"
 #include "f-lang.h"
+#include "f-exp-parser.h"
 #include "valprint.h"
 #include "value.h"
 #include "cp-support.h"
@@ -1618,8 +1619,8 @@ fortran_structop_operation::evaluate (struct type *expect_type,
 	{
 	  const gdb_byte *valaddr = elt->contents_for_printing ().data ();
 	  CORE_ADDR address = elt->address ();
-	  gdb::array_view<const gdb_byte> view
-	    = gdb::make_array_view (valaddr, elt_type->length ());
+	  gdb::span<const gdb_byte> view
+	    = gdb::make_span (valaddr, elt_type->length ());
 	  elt_type = resolve_dynamic_type (elt_type, view, address);
 	}
       elt = value::zero (elt_type, elt->lval ());
@@ -1629,6 +1630,14 @@ fortran_structop_operation::evaluate (struct type *expect_type,
 }
 
 } /* namespace expr */
+
+/* See language.h.  */
+
+int
+f_language::parser (struct parser_state *ps) const
+{
+  return f_parse (ps);
+}
 
 /* See language.h.  */
 

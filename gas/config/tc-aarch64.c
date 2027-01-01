@@ -3490,6 +3490,54 @@ find_reloc_table_entry (char **str)
   return NULL;
 }
 
+/* Return true if TYPE creates a GOT entry using one of the AAELF64
+   GDAT, GTLSIDX, GTPREL or GTLSDESC operations.  Such relocations must
+   preserve the identity of the referenced symbol and have a zero
+   addend.  */
+
+static bool
+aarch64_reloc_creates_got_entry_p (bfd_reloc_code_real_type type)
+{
+  switch (type)
+    {
+    case BFD_RELOC_AARCH64_ADR_GOT_PAGE:
+    case BFD_RELOC_AARCH64_GOT_LD_PREL19:
+    case BFD_RELOC_AARCH64_LD_GOT_LO12_NC:
+    case BFD_RELOC_AARCH64_LD32_GOT_LO12_NC:
+    case BFD_RELOC_AARCH64_LD32_GOTPAGE_LO14:
+    case BFD_RELOC_AARCH64_LD64_GOTOFF_LO15:
+    case BFD_RELOC_AARCH64_LD64_GOTPAGE_LO15:
+    case BFD_RELOC_AARCH64_LD64_GOT_LO12_NC:
+    case BFD_RELOC_AARCH64_MOVW_GOTOFF_G0_NC:
+    case BFD_RELOC_AARCH64_MOVW_GOTOFF_G1:
+    case BFD_RELOC_AARCH64_TLSDESC_ADD_LO12:
+    case BFD_RELOC_AARCH64_TLSDESC_ADR_PAGE21:
+    case BFD_RELOC_AARCH64_TLSDESC_ADR_PREL21:
+    case BFD_RELOC_AARCH64_TLSDESC_LD_LO12_NC:
+    case BFD_RELOC_AARCH64_TLSDESC_LD32_LO12_NC:
+    case BFD_RELOC_AARCH64_TLSDESC_LD64_LO12:
+    case BFD_RELOC_AARCH64_TLSDESC_LD_PREL19:
+    case BFD_RELOC_AARCH64_TLSDESC_OFF_G0_NC:
+    case BFD_RELOC_AARCH64_TLSDESC_OFF_G1:
+    case BFD_RELOC_AARCH64_TLSGD_ADD_LO12_NC:
+    case BFD_RELOC_AARCH64_TLSGD_ADR_PAGE21:
+    case BFD_RELOC_AARCH64_TLSGD_ADR_PREL21:
+    case BFD_RELOC_AARCH64_TLSGD_MOVW_G0_NC:
+    case BFD_RELOC_AARCH64_TLSGD_MOVW_G1:
+    case BFD_RELOC_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21:
+    case BFD_RELOC_AARCH64_TLSIE_LD_GOTTPREL_LO12_NC:
+    case BFD_RELOC_AARCH64_TLSIE_LD32_GOTTPREL_LO12_NC:
+    case BFD_RELOC_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC:
+    case BFD_RELOC_AARCH64_TLSIE_LD_GOTTPREL_PREL19:
+    case BFD_RELOC_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC:
+    case BFD_RELOC_AARCH64_TLSIE_MOVW_GOTTPREL_G1:
+      return true;
+
+    default:
+      return false;
+    }
+}
+
 /* Returns 0 if the relocation should never be forced,
    1 if the relocation must be forced, and -1 if either
    result is OK.  */
@@ -4674,7 +4722,9 @@ parse_hint_opt (const char *name, char **str,
       || ((strcmp ("stshh", name) == 0)
 	  && (o->value != HINT_OPD_KEEP && o->value != HINT_OPD_STRM))
       || ((strcmp ("shuh", name) == 0)
-	  && (o->value != HINT_OPD_PHINT)))
+	  && (o->value != HINT_OPD_PHINT))
+      || ((strcmp ("srls", name) == 0)
+	  && (o->value != HINT_OPD_STSHSTRM)))
       return false;
 
   *str = q;
@@ -5239,6 +5289,12 @@ encode_addsub_imm_shift_amount (uint32_t cnt)
   return cnt << 22;
 }
 
+/* Encode the imm16 field of RETA<k>SPPC instruction.  */
+static inline uint32_t
+encode_pauthauti_imm16 (uint32_t imm)
+{
+  return imm << 5;
+}
 
 /* encode the imm field of Adr instruction */
 static inline uint32_t
@@ -6504,6 +6560,7 @@ process_omitted_operand (enum aarch64_opnd type, const aarch64_opcode *opcode,
 
     case AARCH64_OPND_BTI_TARGET:
     case AARCH64_OPND_SHUH_PHINT:
+    case AARCH64_OPND_SRLS_STSHSTRM:
       operand->hint_option = aarch64_hint_options + default_value;
       break;
 
@@ -6829,6 +6886,7 @@ parse_operands (char *str, const aarch64_opcode *opcode)
       switch (operands[i])
 	{
 	case AARCH64_OPND_Rd:
+	case AARCH64_OPND_Rd_NOT_ZR:
 	case AARCH64_OPND_Rn:
 	case AARCH64_OPND_Rm:
 	case AARCH64_OPND_Rt:
@@ -6844,23 +6902,7 @@ parse_operands (char *str, const aarch64_opcode *opcode)
 	case AARCH64_OPND_SVE_Rm:
 	  po_int_fp_reg_or_fail (REG_TYPE_R_ZR);
 
-	  /* In LS64 load/store instructions Rt register number must be even
-	     and <=22.  */
-	  if (operands[i] == AARCH64_OPND_Rt_LS64)
-	    {
-	      /* We've already checked if this is valid register.
-		This will check if register number (Rt) is not undefined for
-		LS64 instructions:
-		if Rt<4:3> == '11' || Rt<0> == '1' then UNDEFINED.  */
-	      if ((info->reg.regno & 0x18) == 0x18
-		  || (info->reg.regno & 0x01) == 0x01)
-		{
-		  set_syntax_error
-		    (_("invalid Rt register number in 64-byte load/store"));
-		  goto failure;
-		}
-	    }
-	  else if (operands[i] == AARCH64_OPND_X16)
+	  if (operands[i] == AARCH64_OPND_X16)
 	    {
 	      if (info->reg.regno != 16)
 		{
@@ -7621,6 +7663,7 @@ parse_operands (char *str, const aarch64_opcode *opcode)
 
 	case AARCH64_OPND_ADDR_PCREL9:
 	case AARCH64_OPND_ADDR_PCREL14:
+	case AARCH64_OPND_ADDR_UPCREL16:
 	case AARCH64_OPND_ADDR_PCREL19:
 	case AARCH64_OPND_ADDR_PCREL21:
 	case AARCH64_OPND_ADDR_PCREL26:
@@ -7674,6 +7717,11 @@ parse_operands (char *str, const aarch64_opcode *opcode)
 		    inst.reloc.type =
 		      (opcode->op == OP_BL) ? BFD_RELOC_AARCH64_CALL26
 			 : BFD_RELOC_AARCH64_JUMP26;
+		    break;
+		  case pauthlr_imm:
+		    /* e.g. AUTI<k>SPPC or RETA<k>SPPC  */
+		    gas_assert (operands[i] == AARCH64_OPND_ADDR_UPCREL16);
+		    aarch64_set_gas_internal_fixup (&inst.reloc, info, 0);
 		    break;
 		  case loadlit:
 		    gas_assert (operands[i] == AARCH64_OPND_ADDR_PCREL19);
@@ -8425,6 +8473,7 @@ parse_operands (char *str, const aarch64_opcode *opcode)
 
 	case AARCH64_OPND_BTI_TARGET:
 	case AARCH64_OPND_SHUH_PHINT:
+	case AARCH64_OPND_SRLS_STSHSTRM:
 	  if (!parse_hint_opt (opcode->name, &str, &(info->hint_option)))
 	    goto failure;
 	  info->qualifier = AARCH64_OPND_QLF_NIL;
@@ -9872,6 +9921,27 @@ fix_insn (fixS *fixP, uint32_t flags, offsetT value)
 		    _("immediate offset out of range"));
       break;
 
+    case AARCH64_OPND_ADDR_UPCREL16:
+      /* immediate offset from a label.  */
+      if (value & 3)
+	{
+	  as_bad_where (fixP->fx_file, fixP->fx_line,
+			 _("pc-relative address offset not word aligned"));
+	  break;
+	}
+      value = - (value >> 2);
+      if (unsigned_overflow (value, 16))
+	{
+	  as_bad_where (fixP->fx_file, fixP->fx_line,
+			  _("pc-relative address offset out of range"));
+	  break;
+	}
+
+      insn = get_aarch64_insn (buf);
+      insn |= encode_pauthauti_imm16 (value);
+      put_aarch64_insn (buf, insn);
+      break;
+
     default:
       gas_assert (0);
       as_fatal (_("unhandled operand code %d"), opnd);
@@ -10292,7 +10362,16 @@ arelent *
 tc_gen_reloc (asection * section, fixS * fixp)
 {
   arelent *reloc;
-  bfd_reloc_code_real_type code;
+  bfd_reloc_code_real_type code = fixp->fx_r_type;
+
+  /* Check the expression addend before adjusting PC-relative fixups.  */
+  if (aarch64_reloc_creates_got_entry_p (code) && fixp->fx_offset != 0)
+    {
+      as_bad_where (fixp->fx_file, fixp->fx_line,
+		    _("%s relocation does not support a non-zero addend"),
+		    bfd_get_reloc_code_name (code));
+      return NULL;
+    }
 
   reloc = notes_alloc (sizeof (arelent));
   reloc->sym_ptr_ptr = notes_alloc (sizeof (asymbol *));
@@ -10308,7 +10387,6 @@ tc_gen_reloc (asection * section, fixS * fixp)
     }
   reloc->addend = fixp->fx_offset;
 
-  code = fixp->fx_r_type;
   switch (code)
     {
     case BFD_RELOC_16:
@@ -10408,17 +10486,8 @@ aarch64_fix_adjustable (fixS *fixp)
   if (symbol_get_bfdsym (fixp->fx_addsy)->flags & BSF_FUNCTION)
     return false;
 
-  /* GOT relocations cannot have an offset or use section-relative symbols.  */
-  if (fixp->fx_r_type == BFD_RELOC_AARCH64_ADR_GOT_PAGE
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_GOT_LD_PREL19
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_LD_GOT_LO12_NC
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_LD32_GOT_LO12_NC
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_LD32_GOTPAGE_LO14
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_LD64_GOTOFF_LO15
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_LD64_GOTPAGE_LO15
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_LD64_GOT_LO12_NC
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_MOVW_GOTOFF_G0_NC
-      || fixp->fx_r_type == BFD_RELOC_AARCH64_MOVW_GOTOFF_G1)
+  /* GOT-entry relocations must retain the referenced symbol's identity.  */
+  if (aarch64_reloc_creates_got_entry_p (fixp->fx_r_type))
     return false;
 
   return true;
@@ -11096,9 +11165,11 @@ static const struct aarch64_option_cpu_value_table aarch64_features[] = {
   {"f32mm",		AARCH64_FEATURE (F32MM), AARCH64_FEATURE (SVE)},
   {"f64mm",		AARCH64_FEATURE (F64MM), AARCH64_FEATURE (SVE)},
   {"ls64",		AARCH64_FEATURE (LS64), AARCH64_NO_FEATURES},
+  {"lsc64b",		AARCH64_FEATURE (LSC64B), AARCH64_FEATURE (LSCP)},
   {"flagm",		AARCH64_FEATURE (FLAGM), AARCH64_NO_FEATURES},
   {"flagm2",		AARCH64_FEATURE (FLAGMANIP), AARCH64_FEATURE (FLAGM)},
   {"pauth",		AARCH64_FEATURE (PAUTH), AARCH64_NO_FEATURES},
+  {"pauth-lr",		AARCH64_FEATURE (PAUTH_LR), AARCH64_FEATURE (PAUTH)},
   {"xs",		AARCH64_FEATURE (XS), AARCH64_NO_FEATURES},
   {"wfxt",		AARCH64_FEATURE (WFXT), AARCH64_NO_FEATURES},
   {"mops",		AARCH64_FEATURE (MOPS), AARCH64_NO_FEATURES},

@@ -26,7 +26,26 @@ fragment <<EOF
 #include "elfxx-riscv.h"
 
 static struct riscv_elf_params params = { .relax_gp = 1,
-					  .check_uleb128 = 0};
+					  .relax_zcmt = false,
+					  .check_uleb128 = 0,
+					  .zicfilp = RISCV_ZICFILP_IMPLICIT,
+					  .zicfiss = RISCV_ZICFISS_IMPLICIT,
+					  .zicfilp_unlabeled_report = RISCV_REPORT_NONE,
+					  .zicfiss_report = RISCV_REPORT_NONE };
+
+/* Parse the value of -z NAME=VALUE for the CFI report options.  */
+
+static riscv_report_policy
+riscv_parse_report_option (const char *option, const char *value)
+{
+  if (strcmp (value, "none") == 0)
+    return RISCV_REPORT_NONE;
+  if (strcmp (value, "warning") == 0)
+    return RISCV_REPORT_WARNING;
+  if (strcmp (value, "error") == 0)
+    return RISCV_REPORT_ERROR;
+  fatal (_("%P: error: unrecognized value '-z %s'\n"), option);
+}
 EOF
 
 # Define some shell vars to insert bits of code into the standard elf
@@ -34,6 +53,8 @@ EOF
 PARSE_AND_LIST_LONGOPTS=${PARSE_AND_LIST_LONGOPTS}'
     { "relax-gp", no_argument, NULL, OPTION_RELAX_GP },
     { "no-relax-gp", no_argument, NULL, OPTION_NO_RELAX_GP },
+    { "relax-tbljal", optional_argument, NULL, OPTION_RELAX_TBLJAL },
+    { "no-relax-tbljal", no_argument, NULL, OPTION_NO_RELAX_TBLJAL },
     { "check-uleb128", no_argument, NULL, OPTION_CHECK_ULEB128 },
     { "no-check-uleb128", no_argument, NULL, OPTION_NO_CHECK_ULEB128 },
 '
@@ -41,9 +62,68 @@ PARSE_AND_LIST_LONGOPTS=${PARSE_AND_LIST_LONGOPTS}'
 PARSE_AND_LIST_OPTIONS=${PARSE_AND_LIST_OPTIONS}'
   fprintf (file, _("  --relax-gp                  Perform GP relaxation\n"));
   fprintf (file, _("  --no-relax-gp               Don'\''t perform GP relaxation\n"));
+  fprintf (file, _("  --relax-tbljal[=zcmt]       Enable RISC-V table-jump relaxation (scheme: zcmt)\n"));
+  fprintf (file, _("  --no-relax-tbljal           Disable RISC-V table-jump relaxation (default)\n"));
   fprintf (file, _("  --check-uleb128             Check if SUB_ULEB128 has non-zero addend\n"));
   fprintf (file, _("  --no-check-uleb128          Don'\''t check if SUB_ULEB128 has non-zero addend\n"));
+  fprintf (file, _("\
+  -z zicfilp=[implicit|unlabeled|never]\n\
+                              Control the Zicfilp marking of the output\n\
+                                implicit (default): deduce from the inputs\n\
+                                unlabeled: mark the output with CFI_LP_UNLABELED\n\
+                                  and generate the landing pad PLT\n\
+                                never: never mark the output with Zicfilp\n"));
+  fprintf (file, _("\
+  -z zicfilp-unlabeled-report=[none|warning|error]\n\
+                              Report the inputs without CFI_LP_UNLABELED\n\
+                                (default: none)\n"));
+  fprintf (file, _("\
+  -z zicfiss=[implicit|always|never]\n\
+                              Control the Zicfiss marking of the output\n\
+                                implicit (default): deduce from the inputs\n\
+                                always: mark the output with CFI_SS\n\
+                                never: never mark the output with CFI_SS\n"));
+  fprintf (file, _("\
+  -z zicfiss-report=[none|warning|error]\n\
+                              Report the inputs without CFI_SS (default: none)\n"));
 '
+
+PARSE_AND_LIST_ARGS_CASE_Z_RISCV='
+      else if (startswith (optarg, "zicfilp="))
+	{
+	  const char *value = optarg + strlen ("zicfilp=");
+	  if (strcmp (value, "implicit") == 0)
+	    params.zicfilp = RISCV_ZICFILP_IMPLICIT;
+	  else if (strcmp (value, "unlabeled") == 0)
+	    params.zicfilp = RISCV_ZICFILP_UNLABELED;
+	  else if (strcmp (value, "never") == 0)
+	    params.zicfilp = RISCV_ZICFILP_NEVER;
+	  else
+	    fatal (_("%P: error: unrecognized value '\''-z %s'\''\n"), optarg);
+	}
+      else if (startswith (optarg, "zicfilp-unlabeled-report="))
+	params.zicfilp_unlabeled_report
+	  = riscv_parse_report_option (optarg,
+	      optarg + strlen ("zicfilp-unlabeled-report="));
+      else if (startswith (optarg, "zicfiss="))
+	{
+	  const char *value = optarg + strlen ("zicfiss=");
+	  if (strcmp (value, "implicit") == 0)
+	    params.zicfiss = RISCV_ZICFISS_IMPLICIT;
+	  else if (strcmp (value, "always") == 0)
+	    params.zicfiss = RISCV_ZICFISS_ALWAYS;
+	  else if (strcmp (value, "never") == 0)
+	    params.zicfiss = RISCV_ZICFISS_NEVER;
+	  else
+	    fatal (_("%P: error: unrecognized value '\''-z %s'\''\n"), optarg);
+	}
+      else if (startswith (optarg, "zicfiss-report="))
+	params.zicfiss_report
+	  = riscv_parse_report_option (optarg,
+	      optarg + strlen ("zicfiss-report="));
+'
+
+PARSE_AND_LIST_ARGS_CASE_Z="$PARSE_AND_LIST_ARGS_CASE_Z $PARSE_AND_LIST_ARGS_CASE_Z_RISCV"
 
 PARSE_AND_LIST_ARGS_CASES=${PARSE_AND_LIST_ARGS_CASES}'
     case OPTION_RELAX_GP:
@@ -52,6 +132,16 @@ PARSE_AND_LIST_ARGS_CASES=${PARSE_AND_LIST_ARGS_CASES}'
 
     case OPTION_NO_RELAX_GP:
       params.relax_gp = 0;
+      break;
+
+    case OPTION_RELAX_TBLJAL:
+      if (optarg != NULL && strcmp (optarg, "zcmt") != 0)
+	fatal (_("%P: unsupported table-jump relaxation scheme: %s\n"), optarg);
+      params.relax_zcmt = true;
+      break;
+
+    case OPTION_NO_RELAX_TBLJAL:
+      params.relax_zcmt = false;
       break;
 
     case OPTION_CHECK_ULEB128:
@@ -81,7 +171,53 @@ riscv_elf_before_allocation (void)
 	ENABLE_RELAXATION;
     }
 
-  link_info.relax_pass = 2;
+  /* BFD picks the relax passes for this link.  */
+  link_info.relax_pass = bfd_elf${ELFSIZE}_riscv_init_relax_passes (&link_info);
+}
+
+/* Tell BFD which output sections the linker script places right after
+   the output section before them.  Those move when an earlier section
+   shrinks.  A section with an address, a section in another memory
+   region, or a section after an assignment to dot may stay where it is.  */
+
+static void
+riscv_elf_mark_os_follows_prev (void)
+{
+  lang_statement_union_type *s;
+  lang_memory_region_type *region = NULL;
+  bool fixed = true;
+
+  for (s = statement_list.head; s != NULL; s = s->header.next)
+    {
+      if (s->header.type == lang_assignment_statement_enum)
+	{
+	  etree_type *exp = s->assignment_statement.exp;
+
+	  if (exp->type.node_class == etree_assign
+	      && strcmp (exp->assign.dst, ".") == 0)
+	    fixed = true;
+	}
+      else if (s->header.type == lang_output_section_statement_enum)
+	{
+	  lang_output_section_statement_type *os
+	    = &s->output_section_statement;
+
+	  if (os->addr_tree != NULL)
+	    fixed = true;
+	  if (os->constraint < 0
+	      || os->ignored
+	      || os->bfd_section == NULL
+	      || bfd_section_removed_from_list (link_info.output_bfd,
+						os->bfd_section))
+	    continue;
+	  if (os->region != region)
+	    fixed = true;
+	  if (!fixed)
+	    bfd_elf${ELFSIZE}_riscv_set_os_follows_prev (os->bfd_section);
+	  region = os->region;
+	  fixed = false;
+	}
+    }
 }
 
 static void
@@ -114,6 +250,9 @@ gld${EMULATION_NAME}_after_allocation (void)
      to doing relaxations.  */
   enum phase_enum *phase = &(expld.dataseg.phase);
   bfd_elf${ELFSIZE}_riscv_set_data_segment_info (&link_info, (int *) phase);
+
+  if (!bfd_link_relocatable (&link_info))
+    riscv_elf_mark_os_follows_prev ();
 
   ldelf_map_segments (need_layout);
 }

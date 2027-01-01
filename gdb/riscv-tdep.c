@@ -564,7 +564,7 @@ struct riscv_csr_feature : public riscv_register_feature
     : riscv_register_feature (riscv_feature_name_csr)
   {
     m_registers = {
-#define DECLARE_CSR(NAME,VALUE,CLASS,DEFINE_VER,ABORT_VER)		\
+#define DECLARE_CSR(NAME,VALUE,CLASS)					\
       { RISCV_ ## VALUE ## _REGNUM, { # NAME } },
 #include "opcode/riscv-opc.h"
 #undef DECLARE_CSR
@@ -769,7 +769,7 @@ show_riscv_debug_variable (struct ui_file *file, int from_tty,
 			   const char *value)
 {
   gdb_printf (file,
-	      _("RiscV debug variable `%s' is set to: %s\n"),
+	      _("RiscV debug variable \"%s\" is set to: %s\n"),
 	      c->name, value);
 }
 
@@ -1090,7 +1090,7 @@ riscv_fpreg_d_type (struct gdbarch *gdbarch)
 }
 
 /* Implement the register_type gdbarch method.  This is installed as an
-   for the override setup by TDESC_USE_REGISTERS, for most registers we
+   for the override set up by TDESC_USE_REGISTERS, for most registers we
    delegate the type choice to the target description, but for a few
    registers we try to improve the types if the target description has
    taken a simplistic approach.  */
@@ -1358,7 +1358,7 @@ riscv_is_regnum_a_named_csr (int regnum)
 
   switch (regnum)
     {
-#define DECLARE_CSR(name, num, class, define_ver, abort_ver) case RISCV_ ## num ## _REGNUM:
+#define DECLARE_CSR(name, num, class) case RISCV_ ## num ## _REGNUM:
 #include "opcode/riscv-opc.h"
 #undef DECLARE_CSR
       return true;
@@ -3579,7 +3579,7 @@ riscv_push_dummy_call (struct gdbarch *gdbarch,
     }
 
   /* Set the dummy return value to bp_addr.
-     A dummy breakpoint will be setup to execute the call.  */
+     A dummy breakpoint will be set up to execute the call.  */
 
   riscv_infcall_debug_printf ("writing $ra = %s",
 			      core_addr_to_string (bp_addr));
@@ -3647,7 +3647,7 @@ riscv_return_value (struct gdbarch  *gdbarch,
 		 unscaled.  */
 	      gdb_mpz unscaled;
 
-	      unscaled.read (gdb::make_array_view (writebuf,
+	      unscaled.read (gdb::make_span (writebuf,
 						   arg_type->length ()),
 			     type_byte_order (arg_type),
 			     arg_type->is_unsigned ());
@@ -4399,12 +4399,12 @@ riscv_gdbarch_init (struct gdbarch_info info,
 
   set_gdbarch_num_pseudo_regs (gdbarch, num_pseudo_regs);
 
-  /* Override the register type callback setup by the target description
+  /* Override the register type callback set up by the target description
      mechanism.  This allows us to provide special type for floating point
      registers.  */
   set_gdbarch_register_type (gdbarch, riscv_register_type);
 
-  /* Override the register name callback setup by the target description
+  /* Override the register name callback set up by the target description
      mechanism.  This allows us to force our preferred names for the
      registers, no matter what the target description called them.  */
   set_gdbarch_register_name (gdbarch, riscv_register_name);
@@ -4412,7 +4412,7 @@ riscv_gdbarch_init (struct gdbarch_info info,
   /* Tell GDB which RISC-V registers are read-only. */
   set_gdbarch_cannot_store_register (gdbarch, riscv_cannot_store_register);
 
-  /* Override the register group callback setup by the target description
+  /* Override the register group callback set up by the target description
      mechanism.  This allows us to force registers into the groups we
      want, ignoring what the target tells us.  */
   set_gdbarch_register_reggroup_p (gdbarch, riscv_register_reggroup_p);
@@ -4900,7 +4900,7 @@ class riscv_recorded_insn final
      where recording is happening.  */
   int m_xlen = 0;
 
-  /* Flag that says whether we are in baremetal mode.   */
+  /* Flag that says whether we are in baremetal mode.  */
   bool m_in_baremetal_mode = false;
 
   /* Helper for decode 16-bit instruction RS1.  */

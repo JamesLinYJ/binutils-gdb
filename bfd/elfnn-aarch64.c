@@ -2763,8 +2763,10 @@ stub_hash_newfunc (struct bfd_hash_entry *entry,
 
       /* Initialize the local fields.  */
       eh = (struct elf_aarch64_stub_hash_entry *) entry;
-      memset (&eh->stub_sec, 0,
-	      (sizeof (struct elf_aarch64_stub_hash_entry)
+      memset (((char *) eh
+	       + offsetof (struct elf_aarch64_stub_hash_entry, stub_sec)),
+	      0,
+	      (sizeof (*eh)
 	       - offsetof (struct elf_aarch64_stub_hash_entry, stub_sec)));
     }
 
@@ -5610,6 +5612,14 @@ _bfd_aarch64_erratum_843419_branch_to_stub (struct bfd_hash_entry *gen_entry,
   BFD_ASSERT (((htab->fix_erratum_843419 & ERRAT_ADRP) && stub_entry->stub_sec)
 	      || (htab->fix_erratum_843419 & ERRAT_ADR));
 
+  uint32_t adrp_insn = bfd_getl32 (contents + stub_entry->adrp_offset);
+  if (!_bfd_aarch64_adrp_p (adrp_insn))
+    {
+      /* ADRP was optimized away, so the stub is no longer used.  */
+      stub_entry->stub_type = aarch64_stub_none;
+      return true;
+    }
+
   /* Only update the stub section if we have one.  We should always have one if
      we're allowed to use the ADRP errata workaround, otherwise it is not
      required.  */
@@ -5622,21 +5632,17 @@ _bfd_aarch64_erratum_843419_branch_to_stub (struct bfd_hash_entry *gen_entry,
 
   place = (section->output_section->vma + section->output_offset
 	   + stub_entry->adrp_offset);
-  insn = bfd_getl32 (contents + stub_entry->adrp_offset);
-
-  if (!_bfd_aarch64_adrp_p (insn))
-    abort ();
 
   bfd_signed_vma imm =
     (_bfd_aarch64_sign_extend
-     ((bfd_vma) _bfd_aarch64_decode_adrp_imm (insn) << 12, 33)
+     ((bfd_vma) _bfd_aarch64_decode_adrp_imm (adrp_insn) << 12, 33)
      - (place & 0xfff));
 
   if ((htab->fix_erratum_843419 & ERRAT_ADR)
       && (imm >= AARCH64_MIN_ADRP_IMM  && imm <= AARCH64_MAX_ADRP_IMM))
     {
       insn = (_bfd_aarch64_reencode_adr_imm (AARCH64_ADR_OP, imm)
-	      | AARCH64_RT (insn));
+	      | AARCH64_RT (adrp_insn));
       bfd_putl32 (insn, contents + stub_entry->adrp_offset);
       /* Stub is not needed, don't map it out.  */
       stub_entry->stub_type = aarch64_stub_none;
@@ -5739,6 +5745,19 @@ aarch64_relocation_aginst_gp_p (bfd_reloc_code_real_type reloc)
 	  || reloc == BFD_RELOC_AARCH64_MOVW_GOTOFF_G1);
 }
 
+/* Transform an ADRP instruction to a move instruction.  */
+
+#define AARCH64_MOVZ_ZERO_OPCODE 0xd2800000U
+
+static void
+rewrite_adrp_as_mov_zero (bfd_byte *location)
+{
+  uint32_t insn = bfd_getl32 (location);
+  unsigned int rd = insn & 0x1f;
+
+  bfd_putl32 (AARCH64_MOVZ_ZERO_OPCODE | rd, location);
+}
+
 /* Perform a relocation as part of a final link.  The input relocation type
    should be TLS relaxed.  */
 
@@ -5756,7 +5775,7 @@ elfNN_aarch64_final_link_relocate (reloc_howto_type *howto,
 				   bool *unresolved_reloc_p,
 				   bool save_addend,
 				   bfd_vma *saved_addend,
-				   Elf_Internal_Sym *sym)
+				   const Elf_Internal_Sym *sym)
 {
   Elf_Internal_Shdr *symtab_hdr;
   unsigned int r_type = howto->type;
@@ -6554,8 +6573,19 @@ elfNN_aarch64_final_link_relocate (reloc_howto_type *howto,
   if (save_addend)
     return bfd_reloc_continue;
 
-  return _bfd_aarch64_elf_put_addend (input_bfd, hit_data, bfd_r_type,
-				      howto, value, optimize_relocations);
+  bfd_reloc_status_type status
+    = _bfd_aarch64_elf_put_addend (input_bfd, hit_data, bfd_r_type,
+				 howto, value, optimize_relocations);
+
+  if (status == bfd_reloc_ok
+      && optimize_relocations
+      && h != NULL
+      && h->root.type == bfd_link_hash_undefweak
+      && bfd_r_type == BFD_RELOC_AARCH64_ADR_HI21_PCREL
+      && value == 0)
+    rewrite_adrp_as_mov_zero (hit_data);
+
+  return status;
 }
 
 /* LP64 and ILP32 operates on x- and w-registers respectively.
@@ -6587,64 +6617,6 @@ elfNN_aarch64_final_link_relocate (reloc_howto_type *howto,
 # define movz_hw_R0	(0x52c00000)
 #endif
 
-/* Structure to hold payload for _bfd_aarch64_erratum_843419_clear_stub,
-   it is used to identify the stub information to reset.  */
-
-struct erratum_843419_branch_to_stub_clear_data
-{
-  bfd_vma adrp_offset;
-  asection *output_section;
-};
-
-/* Clear the erratum information for GEN_ENTRY if the ADRP_OFFSET and
-   section inside IN_ARG matches.  The clearing is done by setting the
-   stub_type to none.  */
-
-static bool
-_bfd_aarch64_erratum_843419_clear_stub (struct bfd_hash_entry *gen_entry,
-					void *in_arg)
-{
-  struct elf_aarch64_stub_hash_entry *stub_entry
-    = (struct elf_aarch64_stub_hash_entry *) gen_entry;
-  struct erratum_843419_branch_to_stub_clear_data *data
-    = (struct erratum_843419_branch_to_stub_clear_data *) in_arg;
-
-  if (stub_entry->target_section != data->output_section
-      || stub_entry->stub_type != aarch64_stub_erratum_843419_veneer
-      || stub_entry->adrp_offset != data->adrp_offset)
-    return true;
-
-  /* Change the stub type instead of removing the entry, removing from the hash
-     table would be slower and we have already reserved the memory for the entry
-     so there wouldn't be much gain.  Changing the stub also keeps around a
-     record of what was there before.  */
-  stub_entry->stub_type = aarch64_stub_none;
-
-  /* We're done and there could have been only one matching stub at that
-     particular offset, so abort further traversal.  */
-  return false;
-}
-
-/* TLS Relaxations may relax an adrp sequence that matches the erratum 843419
-   sequence.  In this case the erratum no longer applies and we need to remove
-   the entry from the pending stub generation.  This clears matching adrp insn
-   at ADRP_OFFSET in INPUT_SECTION in the stub table defined in GLOBALS.  */
-
-static void
-clear_erratum_843419_entry (struct elf_aarch64_link_hash_table *globals,
-			    bfd_vma adrp_offset, asection *input_section)
-{
-  if (globals->fix_erratum_843419 & ERRAT_ADRP)
-    {
-      struct erratum_843419_branch_to_stub_clear_data data;
-      data.adrp_offset = adrp_offset;
-      data.output_section = input_section;
-
-      bfd_hash_traverse (&globals->stub_hash_table,
-			 _bfd_aarch64_erratum_843419_clear_stub, &data);
-    }
-}
-
 /* Handle TLS relaxations.  Relaxing is possible for symbols that use
    R_AARCH64_TLSDESC_ADR_{PAGE, LD64_LO12_NC, ADD_LO12_NC} during a static
    link.
@@ -6655,7 +6627,7 @@ clear_erratum_843419_entry (struct elf_aarch64_link_hash_table *globals,
 
 static bfd_reloc_status_type
 elfNN_aarch64_tls_relax (struct elf_aarch64_link_hash_table *globals,
-			 bfd *input_bfd, asection *input_section,
+			 bfd *input_bfd,
 			 bfd_byte *contents, Elf_Internal_Rela *rel,
 			 struct elf_link_hash_entry *h,
 			 struct bfd_link_info *info)
@@ -6680,9 +6652,6 @@ elfNN_aarch64_tls_relax (struct elf_aarch64_link_hash_table *globals,
 
 	     Where R is x for LP64, and w for ILP32.  */
 	  bfd_putl32 (movz_R0, contents + rel->r_offset);
-	  /* We have relaxed the adrp into a mov, we may have to clear any
-	     pending erratum fixes.  */
-	  clear_erratum_843419_entry (globals, rel->r_offset, input_section);
 	  return bfd_reloc_continue;
 	}
       else
@@ -6973,9 +6942,6 @@ elfNN_aarch64_tls_relax (struct elf_aarch64_link_hash_table *globals,
 	{
 	  insn = bfd_getl32 (contents + rel->r_offset);
 	  bfd_putl32 (movz_R0 | (insn & 0x1f), contents + rel->r_offset);
-	  /* We have relaxed the adrp into a mov, we may have to clear any
-	     pending erratum fixes.  */
-	  clear_erratum_843419_entry (globals, rel->r_offset, input_section);
 	}
       return bfd_reloc_continue;
 
@@ -7081,7 +7047,7 @@ elfNN_aarch64_relocate_section (struct bfd_link_info *info,
       bfd_reloc_code_real_type relaxed_bfd_r_type;
       reloc_howto_type *howto;
       unsigned long r_symndx;
-      Elf_Internal_Sym *sym;
+      const Elf_Internal_Sym *sym;
       asection *sec;
       struct elf_link_hash_entry *h;
       bfd_vma relocation;
@@ -7206,7 +7172,7 @@ elfNN_aarch64_relocate_section (struct bfd_link_info *info,
 	  howto = elfNN_aarch64_howto_from_bfd_reloc (bfd_r_type);
 	  BFD_ASSERT (howto != NULL);
 	  r_type = howto->type;
-	  r = elfNN_aarch64_tls_relax (globals, input_bfd, input_section,
+	  r = elfNN_aarch64_tls_relax (globals, input_bfd,
 				       contents, rel, h, info);
 	  unresolved_reloc = 0;
 	}
@@ -7952,27 +7918,19 @@ elfNN_aarch64_check_relocs (bfd *abfd, struct bfd_link_info *info,
   rel_end = relocs + sec->reloc_count;
   for (rel = relocs; rel < rel_end; rel++)
     {
-      struct elf_link_hash_entry *h;
       unsigned int r_symndx;
       unsigned int r_type;
       bfd_reloc_code_real_type bfd_r_type;
-      Elf_Internal_Sym *isym;
+      struct elf_link_hash_entry *h;
+      const Elf_Internal_Sym *isym = NULL;
 
       r_symndx = ELFNN_R_SYM (rel->r_info);
       r_type = ELFNN_R_TYPE (rel->r_info);
 
-      if (r_symndx >= NUM_SHDR_ENTRIES (symtab_hdr))
-	{
-	  /* xgettext:c-format */
-	  _bfd_error_handler (_("%pB: bad symbol index: %d"), abfd, r_symndx);
-	  return false;
-	}
-
       if (r_symndx < symtab_hdr->sh_info)
 	{
 	  /* A local symbol.  */
-	  isym = bfd_sym_from_r_symndx (&htab->root.sym_cache,
-					abfd, r_symndx);
+	  isym = bfd_sym_from_r_symndx (&htab->root.sym_cache, abfd, r_symndx);
 	  if (isym == NULL)
 	    return false;
 
@@ -8189,22 +8147,12 @@ elfNN_aarch64_check_relocs (bfd *abfd, struct bfd_link_info *info,
 	    /* If this is a global symbol, we count the number of
 	       relocations we need for this symbol.  */
 	    if (h != NULL)
-	      {
-		head = &h->dyn_relocs;
-	      }
+	      head = &h->dyn_relocs;
 	    else
 	      {
-		/* Track dynamic relocs needed for local syms too.
-		   We really need local syms available to do this
-		   easily.  Oh well.  */
-
+		/* Track dynamic relocs needed for local syms too.  */
 		asection *s;
 		void **vpp;
-
-		isym = bfd_sym_from_r_symndx (&htab->root.sym_cache,
-					      abfd, r_symndx);
-		if (isym == NULL)
-		  return false;
 
 		s = bfd_section_from_elf_index (abfd, isym->st_shndx);
 		if (s == NULL)
@@ -9246,7 +9194,7 @@ record_relr_dyn_got_relocs (struct elf_link_hash_entry *h, void *inf)
     h = (struct elf_link_hash_entry *) h->root.u.i.link;
   if (h->type == STT_GNU_IFUNC && h->def_regular)
     return true;
-  if (h->got.refcount <= 0)
+  if (h->got.offset == (bfd_vma) -1)
     return true;
   if (elf_aarch64_hash_entry (h)->got_type != GOT_NORMAL)
     return true;

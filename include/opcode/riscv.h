@@ -144,6 +144,15 @@ static inline unsigned int riscv_insn_length (insn_t insn)
 /* Vendor-specific (SPACEMIT) encode macros.  */
 #define ENCODE_SPACEMIT_IME_UIMM2_SP(x) \
   ((RV_X (x, 0, 1) << 7) | (RV_X (x, 1, 1) << 15))
+/* Vendor-specific (Qinheng QingKe) extract macros.  */
+#define EXTRACT_QK_C_UIMM5(x) \
+  ((RV_X(x, 12, 1)) | (RV_X(x, 10, 2) << 3) | (RV_X(x, 5, 2) << 1))
+#define EXTRACT_QK_C_UIMM6_LSB0(x) \
+  ((RV_X(x, 10, 3) << 3) | (RV_X(x, 5, 2) << 1))
+#define EXTRACT_QK_C_UIMM4(x) \
+  (RV_X(x, 7, 4))
+#define EXTRACT_QK_C_UIMM5_LSB0(x) \
+  ((RV_X(x, 8, 3) << 1) | (RV_X(x, 7, 1) << 4))
 
 #define ENCODE_ITYPE_IMM(x) \
   (RV_X(x, 0, 12) << 20)
@@ -221,6 +230,15 @@ static inline unsigned int riscv_insn_length (insn_t insn)
   ((RV_X(x, 5, 2) << 25) | (RV_X(x, 2, 3) << 9))
 #define ENCODE_MIPS_SDP_IMM(x) \
   ((RV_X(x, 5, 2) << 25) | (RV_X(x, 3, 2) << 10))
+/* Vendor-specific (Qinheng QingKe) encode macros.  */
+#define ENCODE_QK_C_UIMM5(x) \
+  ((RV_X(x, 0, 1) << 12) | (RV_X(x, 3, 2) << 10) | (RV_X(x, 1, 2) << 5))
+#define ENCODE_QK_C_UIMM6_LSB0(x) \
+  ((RV_X(x, 5, 1) << 12) | (RV_X(x, 3, 2) << 10) | (RV_X(x, 1, 2) << 5))
+#define ENCODE_QK_C_UIMM4(x) \
+  (RV_X(x, 0, 4) << 7)
+#define ENCODE_QK_C_UIMM5_LSB0(x) \
+  ((RV_X(x, 1, 3) << 8) | (RV_X(x, 4, 1) << 7))
 
 #define VALID_ITYPE_IMM(x) (EXTRACT_ITYPE_IMM(ENCODE_ITYPE_IMM(x)) == (x))
 #define VALID_STYPE_IMM(x) (EXTRACT_STYPE_IMM(ENCODE_STYPE_IMM(x)) == (x))
@@ -249,6 +267,11 @@ static inline unsigned int riscv_insn_length (insn_t insn)
 #define VALID_ZCB_BYTE_UIMM(x) (EXTRACT_ZCB_BYTE_UIMM(ENCODE_ZCB_BYTE_UIMM(x)) == (x))
 #define VALID_ZCB_HALFWORD_UIMM(x) (EXTRACT_ZCB_HALFWORD_UIMM(ENCODE_ZCB_HALFWORD_UIMM(x)) == (x))
 #define VALID_ZCMP_SPIMM(x) (EXTRACT_ZCMP_SPIMM(ENCODE_ZCMP_SPIMM(x)) == (x))
+/* Vendor-specific (Qinheng QingKe) validation macros.  */
+#define VALID_QK_C_UIMM5(x) (EXTRACT_QK_C_UIMM5(ENCODE_QK_C_UIMM5(x)) == (x))
+#define VALID_QK_C_UIMM6_LSB0(x) (EXTRACT_QK_C_UIMM6_LSB0(ENCODE_QK_C_UIMM6_LSB0(x)) == (x))
+#define VALID_QK_C_UIMM4(x) (EXTRACT_QK_C_UIMM4(ENCODE_QK_C_UIMM4(x)) == (x))
+#define VALID_QK_C_UIMM5_LSB0(x) (EXTRACT_QK_C_UIMM5_LSB0(ENCODE_QK_C_UIMM5_LSB0(x)) == (x))
 
 #define RISCV_RTYPE(insn, rd, rs1, rs2) \
   ((MATCH_ ## insn) | ((rd) << OP_SH_RD) | ((rs1) << OP_SH_RS1) | ((rs2) << OP_SH_RS2))
@@ -505,149 +528,58 @@ static inline unsigned int riscv_insn_length (insn_t insn)
 	((REGNO == X_S0 || REGNO == X_S1) \
 	 || (REGNO >= X_S2 && REGNO <= X_S7))
 
+/* The ID of each extension in riscv-ext.def.  */
+enum riscv_ext_id
+{
+  /* Unknown extension, or the end of a list.  */
+  RISCV_EXT_NONE,
+
+#define DEFINE_RISCV_EXT(NAME, UPPER_NAME, MAJOR, MINOR, ...) \
+  RISCV_EXT_##UPPER_NAME,
+#include "riscv-ext.def"
+#undef DEFINE_RISCV_EXT
+
+  RISCV_EXT_COUNT
+};
+
 /* All RISC-V instructions belong to at least one of these classes.  */
 enum riscv_insn_class
 {
   INSN_CLASS_NONE,
 
-  INSN_CLASS_I,
-  INSN_CLASS_ZCA,
-  INSN_CLASS_M,
-  INSN_CLASS_F,
-  INSN_CLASS_D,
-  INSN_CLASS_Q,
-  INSN_CLASS_ZCF,
-  INSN_CLASS_ZCD,
-  INSN_CLASS_ZICOND,
-  INSN_CLASS_ZICSR,
-  INSN_CLASS_ZIFENCEI,
-  INSN_CLASS_ZIHINTNTL,
+  /* One class for each extension in riscv-ext.def.  */
+#define DEFINE_RISCV_EXT(NAME, UPPER_NAME, MAJOR, MINOR, ...) \
+  INSN_CLASS_##UPPER_NAME,
+#include "riscv-ext.def"
+#undef DEFINE_RISCV_EXT
+
+  /* The classes that need more than one extension.  */
   INSN_CLASS_ZIHINTNTL_AND_ZCA,
-  INSN_CLASS_ZIHINTPAUSE,
-  INSN_CLASS_ZIMOP,
-  INSN_CLASS_ZMMUL,
-  INSN_CLASS_ZAAMO,
-  INSN_CLASS_ZALASR,
-  INSN_CLASS_ZALRSC,
-  INSN_CLASS_ZAWRS,
   INSN_CLASS_F_INX,
   INSN_CLASS_D_INX,
   INSN_CLASS_Q_INX,
   INSN_CLASS_ZFH_INX,
-  INSN_CLASS_ZFHMIN,
   INSN_CLASS_ZFHMIN_INX,
   INSN_CLASS_ZFHMIN_AND_D_INX,
   INSN_CLASS_ZFHMIN_AND_Q_INX,
-  INSN_CLASS_ZFBFMIN,
-  INSN_CLASS_ZFA,
   INSN_CLASS_D_AND_ZFA,
   INSN_CLASS_Q_AND_ZFA,
   INSN_CLASS_ZFH_AND_ZFA,
   INSN_CLASS_ZFH_OR_ZVFH_AND_ZFA,
-  INSN_CLASS_ZBA,
-  INSN_CLASS_ZBB,
-  INSN_CLASS_ZBC,
-  INSN_CLASS_ZBS,
-  INSN_CLASS_ZBKB,
-  INSN_CLASS_ZBKC,
-  INSN_CLASS_ZBKX,
-  INSN_CLASS_ZKND,
-  INSN_CLASS_ZKNE,
-  INSN_CLASS_ZKNH,
-  INSN_CLASS_ZKSED,
-  INSN_CLASS_ZKSH,
   INSN_CLASS_ZBB_OR_ZBKB,
   INSN_CLASS_ZBC_OR_ZBKC,
   INSN_CLASS_ZKND_OR_ZKNE,
-  INSN_CLASS_V,
-  INSN_CLASS_ZVE64X,
   INSN_CLASS_ZVEF,
-  INSN_CLASS_ZVBB,
-  INSN_CLASS_ZVBC,
-  INSN_CLASS_ZVFBFMIN,
-  INSN_CLASS_ZVFBFWMA,
-  INSN_CLASS_ZVFBDOTA32F,
-  INSN_CLASS_ZVFQWBDOTA8F,
-  INSN_CLASS_ZVFQWDOTA8F,
-  INSN_CLASS_ZVFWBDOTA16BF,
-  INSN_CLASS_ZVFWDOTA16BF,
-  INSN_CLASS_ZVKB,
-  INSN_CLASS_ZVKG,
-  INSN_CLASS_ZVKNED,
   INSN_CLASS_ZVKNHA_OR_ZVKNHB,
-  INSN_CLASS_ZVKSED,
-  INSN_CLASS_ZVKSH,
-  INSN_CLASS_ZVABD,
-  INSN_CLASS_ZVQWBDOTA8I,
-  INSN_CLASS_ZVQWBDOTA16I,
   INSN_CLASS_ZVQWBDOTA8I_OR_ZVQWBDOTA16I,
-  INSN_CLASS_ZVQWDOTA8I,
-  INSN_CLASS_ZVQWDOTA16I,
   INSN_CLASS_ZVQWDOTA8I_OR_ZVQWDOTA16I,
-  INSN_CLASS_ZICFISS,
   INSN_CLASS_ZICFISS_AND_ZCMOP,
-  INSN_CLASS_ZICFILP,
-  INSN_CLASS_ZCB,
   INSN_CLASS_ZCB_AND_ZBA,
   INSN_CLASS_ZCB_AND_ZBB,
   INSN_CLASS_ZCB_AND_ZMMUL,
-  INSN_CLASS_ZCMOP,
-  INSN_CLASS_ZCMP,
-  INSN_CLASS_ZCMT,
   INSN_CLASS_SMCTR_OR_SSCTR,
-  INSN_CLASS_ZILSD,
-  INSN_CLASS_ZCLSD,
-  INSN_CLASS_SMRNMI,
-  INSN_CLASS_SVINVAL,
-  INSN_CLASS_ZICBOM,
-  INSN_CLASS_ZICBOP,
-  INSN_CLASS_ZICBOZ,
-  INSN_CLASS_ZABHA,
-  INSN_CLASS_ZACAS,
+  INSN_CLASS_SVINVAL_AND_H,
   INSN_CLASS_ZABHA_AND_ZACAS,
-  INSN_CLASS_H,
-  INSN_CLASS_XANDESBFHCVT,
-  INSN_CLASS_XANDESVBFHCVT,
-  INSN_CLASS_XANDESVSINTLOAD,
-  INSN_CLASS_XANDESVPACKFPH,
-  INSN_CLASS_XANDESVDOT,
-  INSN_CLASS_XANDESVSINTH,
-  INSN_CLASS_XCVALU,
-  INSN_CLASS_XCVBI,
-  INSN_CLASS_XCVBITMANIP,
-  INSN_CLASS_XCVELW,
-  INSN_CLASS_XCVMAC,
-  INSN_CLASS_XCVMEM,
-  INSN_CLASS_XCVSIMD,
-  INSN_CLASS_XTHEADBA,
-  INSN_CLASS_XTHEADBB,
-  INSN_CLASS_XTHEADBS,
-  INSN_CLASS_XTHEADCMO,
-  INSN_CLASS_XTHEADCONDMOV,
-  INSN_CLASS_XTHEADFMEMIDX,
-  INSN_CLASS_XTHEADFMV,
-  INSN_CLASS_XTHEADINT,
-  INSN_CLASS_XTHEADMAC,
-  INSN_CLASS_XTHEADMEMIDX,
-  INSN_CLASS_XTHEADMEMPAIR,
-  INSN_CLASS_XTHEADSYNC,
-  INSN_CLASS_XTHEADVECTOR,
-  INSN_CLASS_XTHEADVDOT,
-  INSN_CLASS_XTHEADZVAMO,
-  INSN_CLASS_XXTVARITH,
-  INSN_CLASS_XXTVCODER,
-  INSN_CLASS_XVENTANACONDOPS,
-  INSN_CLASS_XSFVCP,
-  INSN_CLASS_XSFCEASE,
-  INSN_CLASS_XSFVQMACCQOQ,
-  INSN_CLASS_XSFVQMACCDOD,
-  INSN_CLASS_XSFVFNRCLIPXFQF,
-  INSN_CLASS_XMIPSCBOP,
-  INSN_CLASS_XMIPSCMOV,
-  INSN_CLASS_XMIPSEXECTL,
-  INSN_CLASS_XMIPSLSP,
-  INSN_CLASS_XSMTVDOT,
-  INSN_CLASS_XSMTVDOTII,
   INSN_CLASS_XSMTVDOT_OR_XSMTVDOTII,
 };
 
@@ -717,6 +649,20 @@ struct riscv_opcode
 #define INSN_8_BYTE		0x00000040
 #define INSN_16_BYTE		0x00000050
 
+/* Instruction is prohibited in the exact mode.
+
+   Of instruction aliases, this flag shall be also set if:
+
+   (1) there are multiple valid candidates with the same instruction
+   name and operands (e.g. "sgt" alias should not set this flag) and
+   (2) there is another candidate with either more canonical instruction
+   length or less relaxation (e.g. a "lui" alias which expands to
+   "c.lui" shall set this flag).
+
+   Currently, this flag is set on compressed aliases of an instruction
+   with non-compressed encodings.  */
+#define INSN_NON_EXACT		0x00000080
+
 /* Operands required to be an even-numbered register (pair) in RV32.  */
 #define INSN_RV32_EVEN_D	0x00000100
 #define INSN_RV32_EVEN_S	0x00000200
@@ -745,6 +691,15 @@ struct riscv_opcode
 /* Instruction is actually a macro.  It should be ignored by the
    disassembler, and requires special treatment by the assembler.  */
 #define INSN_MACRO		0xffffffff
+
+/* Define Zcmt jump table constants.  */
+#define ZCMT_TOTAL_ENTRIES 256
+#define ZCMT_JT_BEGIN 0
+#define ZCMT_JT_END 31
+#define ZCMT_JT_NUM_ENTRIES (ZCMT_JT_END - ZCMT_JT_BEGIN + 1)
+#define ZCMT_JALT_BEGIN (ZCMT_JT_END + 1)
+#define ZCMT_JALT_END (ZCMT_TOTAL_ENTRIES - 1)
+#define ZCMT_JALT_NUM_ENTRIES (ZCMT_JALT_END - ZCMT_JALT_BEGIN + 1)
 
 /* This is a list of macro expanded instructions.  */
 enum

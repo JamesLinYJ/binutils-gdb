@@ -150,8 +150,6 @@ enum
 #define CONSERVATIVE_19BIT	(0x40000 - 0x1000)
 #define CONSERVATIVE_20BIT	(0x80000 - 0x1000)
 
-/* Size of small data/bss sections, used to calculate SDA_BASE.  */
-static long got_size = 0;
 static int is_SDA_BASE_set = 0;
 
 /* Convert ELF-VER in eflags to string for debugging purpose.  */
@@ -4531,19 +4529,13 @@ nds32_elf_late_size_sections (struct bfd_link_info *info)
       if ((s->flags & SEC_LINKER_CREATED) == 0)
 	continue;
 
-      if (s == htab->root.splt)
+      if (s == htab->root.splt
+	  || s == elf_hash_table (info)->sgot
+	  || s == elf_hash_table (info)->sgotplt)
 	{
 	  /* Strip this section if we don't need it; see the
 	     comment below.  */
 	  ;
-	}
-      else if (s == elf_hash_table (info)->sgot)
-	{
-	  got_size += s->size;
-	}
-      else if (s == elf_hash_table (info)->sgotplt)
-	{
-	  got_size += s->size;
 	}
       else if (startswith (bfd_section_name (s), ".rela"))
 	{
@@ -5114,7 +5106,7 @@ nds32_elf_relocate_section (struct bfd_link_info * info,
       reloc_howto_type *howto = NULL;
       unsigned long r_symndx;
       struct elf_link_hash_entry *h = NULL;
-      Elf_Internal_Sym *sym = NULL;
+      const Elf_Internal_Sym *sym = NULL;
       asection *sec;
       bfd_vma relocation;
       bfd_vma relocation_sym = 0xdeadbeef;
@@ -9320,7 +9312,7 @@ nds32_elf_relax_delete_blanks (bfd *abfd, asection *sec,
 
       /* Relocations MUST be kept in memory, because relaxation adjust them.  */
       internal_relocs = _bfd_elf_link_read_relocs (abfd, sect, NULL, NULL,
-						   true /* keep_memory */);
+						   true);
       irelend = internal_relocs + sect->reloc_count;
 
       blank_t = blank_head;
@@ -12260,7 +12252,7 @@ nds32_elf_relax_section (bfd *abfd, asection *sec,
   symtab_hdr = &elf_symtab_hdr (abfd);
   /* Relocations MUST be kept in memory, because relaxation adjust them.  */
   internal_relocs = _bfd_elf_link_read_relocs (abfd, sec, NULL, NULL,
-					       true /* keep_memory */);
+					       true);
   if (internal_relocs == NULL)
     goto error_return;
 
@@ -13399,8 +13391,7 @@ elf32_nds32_check_relax_group (bfd *abfd, asection *asec)
   do
     {
       /* Relocations MUST be kept in memory, because relaxation adjust them.  */
-      relocs = _bfd_elf_link_read_relocs (abfd, asec, NULL, NULL,
-					  true /* keep_memory  */);
+      relocs = _bfd_elf_link_read_relocs (abfd, asec, NULL, NULL, true);
       if (relocs == NULL)
 	break;
 
@@ -13528,8 +13519,7 @@ elf32_nds32_unify_relax_group (bfd *abfd, asection *asec)
 	break; /* Hit, the section id has handled.  */
 
       /* Relocations MUST be kept in memory, because relaxation adjust them.  */
-      relocs = _bfd_elf_link_read_relocs (abfd, asec, NULL, NULL,
-					  true /* keep_memory  */);
+      relocs = _bfd_elf_link_read_relocs (abfd, asec, NULL, NULL, true);
       if (relocs == NULL)
 	{
 	  BFD_ASSERT (0); /* feed me */
@@ -13592,8 +13582,7 @@ nds32_elf_unify_tls_model (bfd *inbfd, asection *insec, bfd_byte *incontents,
     }
 
   /* Relocations MUST be kept in memory, because relaxation adjust them.  */
-  internal_relocs = _bfd_elf_link_read_relocs (inbfd, insec, NULL, NULL,
-					       true /* keep_memory  */);
+  internal_relocs = _bfd_elf_link_read_relocs (inbfd, insec, NULL, NULL, true);
   if (internal_relocs == NULL)
     goto error_return;
 

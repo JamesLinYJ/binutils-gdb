@@ -739,7 +739,7 @@ rl78_elf_relocate_section
     {
       reloc_howto_type *howto;
       unsigned long r_symndx;
-      Elf_Internal_Sym *sym;
+      const Elf_Internal_Sym *sym;
       asection *sec;
       struct elf_link_hash_entry *h;
       bfd_vma relocation;
@@ -1163,16 +1163,6 @@ rl78_elf_set_private_flags (bfd * abfd, flagword flags)
   elf_elfheader (abfd)->e_flags = flags;
   elf_flags_init (abfd) = true;
   return true;
-}
-
-static bool no_warn_mismatch = false;
-
-void bfd_elf32_rl78_set_target_flags (bool);
-
-void
-bfd_elf32_rl78_set_target_flags (bool user_no_warn_mismatch)
-{
-  no_warn_mismatch = user_no_warn_mismatch;
 }
 
 static const char *
@@ -1705,6 +1695,9 @@ elf32_rl78_relax_delete_bytes (bfd *abfd, asection *sec, bfd_vma addr, int count
 
   irelend = irel + sec->reloc_count;
 
+  if (! _bfd_elf_relax_delete_range_ok (abfd, sec, addr, count, toaddr))
+    return false;
+
   /* Actually delete the bytes.  */
   memmove (contents + addr, contents + addr + count,
 	   (size_t) (toaddr - addr - count));
@@ -2172,9 +2165,8 @@ rl78_elf_relax_section (bfd *abfd,
     }
 
   /* Get a copy of the native relocations.  */
-  internal_relocs = (_bfd_elf_link_read_relocs
-		     (abfd, sec, NULL, (Elf_Internal_Rela *) NULL,
-		      link_info->keep_memory));
+  internal_relocs = _bfd_elf_link_read_relocs (abfd, sec, NULL, NULL,
+					       link_info->keep_memory);
   if (internal_relocs == NULL)
     goto error_return;
   if (! link_info->keep_memory)
@@ -2264,8 +2256,11 @@ rl78_elf_relax_section (bfd *abfd,
 	  nbytes /= alignment;
 	  nbytes *= alignment;
 
-	  elf32_rl78_relax_delete_bytes (abfd, sec, erel->r_offset - nbytes, nbytes,
-					 next_alignment, erel->r_offset == sec->size);
+	  if (! elf32_rl78_relax_delete_bytes (abfd, sec,
+					       erel->r_offset - nbytes,
+					       nbytes, next_alignment,
+					       erel->r_offset == sec->size))
+	    goto error_return;
 	  *again = true;
 
 	  continue;
@@ -2304,12 +2299,25 @@ rl78_elf_relax_section (bfd *abfd,
       pcrel = symval - pc + srel->r_addend;		\
       nrelocs --;
 
-#define SNIPNR(offset, nbytes) \
-	elf32_rl78_relax_delete_bytes (abfd, sec, (insn - contents) + offset, nbytes, next_alignment, 0);
+      /* Delete bytes within an instruction pattern; on range check
+	 failure, abort relaxation and branch to error_return.  */
+#define SNIPNR(offset, nbytes)						\
+  do									\
+    {									\
+      if (! elf32_rl78_relax_delete_bytes (abfd, sec,			\
+					   (insn - contents) + offset,	\
+					   nbytes, next_alignment, 0))	\
+	goto error_return;						\
+    }									\
+  while (0)
 
 #define SNIP(offset, nbytes, newtype)					\
-	SNIPNR (offset, nbytes);					\
-	srel->r_info = ELF32_R_INFO (ELF32_R_SYM (srel->r_info), newtype)
+  do									\
+    {									\
+      SNIPNR (offset, nbytes);						\
+      srel->r_info = ELF32_R_INFO (ELF32_R_SYM (srel->r_info), newtype); \
+    }									\
+  while (0)
 
       /* The order of these bit tests must match the order that the
 	 relocs appear in.  Since we sorted those by offset, we can
@@ -2597,7 +2605,7 @@ rl78_elf_relax_section (bfd *abfd,
 
   free (free_intsyms);
 
-  return true;
+  return false;
 }
 
 

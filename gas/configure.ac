@@ -172,6 +172,18 @@ AC_ARG_ENABLE(default-riscv-attribute,
   no)   ac_default_generate_riscv_attr=0 ;;
 esac])dnl
 
+# Decide if the Xtensa assembler should default to emitting R_XTENSA_32_ABS
+# rather than R_XTENSA_32 for 32-bit absolute data.
+ac_default_r_xtensa_32_abs=unset
+# Provide a configuration option to override the default.
+AC_ARG_ENABLE(r-xtensa-32-abs,
+	      AS_HELP_STRING([--enable-r-xtensa-32-abs],
+	      [emit R_XTENSA_32_ABS for 32-bit absolute data by default]),
+[case "${enableval}" in
+  yes)  ac_default_r_xtensa_32_abs=1 ;;
+  no)   ac_default_r_xtensa_32_abs=0 ;;
+esac])dnl
+
 using_cgen=no
 
 AM_BINUTILS_WARNINGS
@@ -645,21 +657,16 @@ changequote([,])dnl
         fi
         AC_MSG_RESULT($with_arch)
 
-        # --with-isa-spec=[2.2|20190608|20191213].
-        AC_MSG_CHECKING(for default configuration of --with-isa-spec)
-        if test "x${with_isa_spec}" != x; then
-          AC_DEFINE_UNQUOTED(DEFAULT_RISCV_ISA_SPEC, "$with_isa_spec",
-                             [Define default value for RISC-V -misa-spec.])
+        # --with-isa-spec is deprecated and has no effect.
+        if test "x${with_isa_spec}" != x \
+           && test "x${with_isa_spec}" != x20191213; then
+          AC_MSG_WARN([--with-isa-spec is deprecated and has no effect, the extension versions follow the 20191213 ISA spec; use binutils 2.47 or earlier to select another version])
         fi
-        AC_MSG_RESULT($with_isa_spec)
 
-        # --with-priv-spec=[1.9.1|1.10|1.11|1.12|1.13].
-        AC_MSG_CHECKING(for default configuration of --with-priv-spec)
+        # --with-priv-spec is deprecated and has no effect.
         if test "x${with_priv_spec}" != x; then
-          AC_DEFINE_UNQUOTED(DEFAULT_RISCV_PRIV_SPEC, "$with_priv_spec",
-                             [Define default value for RISC-V -mpriv-spec])
+          AC_MSG_WARN([--with-priv-spec is deprecated and has no effect, the privileged spec is always 1.13; use binutils 2.47 or earlier to select another version])
         fi
-        AC_MSG_RESULT($with_priv_spec)
         ;;
 
       rl78)
@@ -777,6 +784,14 @@ fi
 AC_DEFINE_UNQUOTED(DEFAULT_RISCV_ATTR,
   $ac_default_generate_riscv_attr,
   [Define to 1 if you want to generate RISC-V arch attribute by default.])
+
+if test ${ac_default_r_xtensa_32_abs} = unset; then
+  ac_default_r_xtensa_32_abs=0
+fi
+AC_DEFINE_UNQUOTED(DEFAULT_R_XTENSA_32_ABS,
+  $ac_default_r_xtensa_32_abs,
+  [Define to 1 if you want to emit R_XTENSA_32_ABS for 32-bit absolute data
+   by default.])
 
 if test ${ac_default_mips_fix_loongson3_llsc} = unset; then
   ac_default_mips_fix_loongson3_llsc=0
@@ -991,20 +1006,10 @@ gas_test_headers="
 #endif
 "
 
-AC_MSG_CHECKING(for a known getopt prototype in unistd.h)
-AC_CACHE_VAL(gas_cv_decl_getopt_unistd_h,
-[AC_COMPILE_IFELSE([AC_LANG_PROGRAM([#include <unistd.h>], [extern int getopt (int, char *const*, const char *);])],
-gas_cv_decl_getopt_unistd_h=yes, gas_cv_decl_getopt_unistd_h=no)])
-AC_MSG_RESULT($gas_cv_decl_getopt_unistd_h)
-if test $gas_cv_decl_getopt_unistd_h = yes; then
-  AC_DEFINE([HAVE_DECL_GETOPT], 1,
-	    [Is the prototype for getopt in <unistd.h> in the expected format?])
-fi
-
 GAS_CHECK_DECL_NEEDED(environ, f, char **f, $gas_test_headers)
 GAS_CHECK_DECL_NEEDED(ffs, f, int (*f)(int), $gas_test_headers)
 
-AC_CHECK_DECLS([mempcpy, stpcpy])
+AC_CHECK_DECLS([getopt, mempcpy, stpcpy])
 
 BFD_BINARY_FOPEN
 

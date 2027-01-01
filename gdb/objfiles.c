@@ -478,7 +478,7 @@ objfile::~objfile ()
 
 static int
 objfile_relocate1 (struct objfile *objfile,
-		   gdb::array_view<const CORE_ADDR> new_offsets)
+		   gdb::span<const CORE_ADDR> new_offsets)
 {
   std::vector<CORE_ADDR> delta (objfile->section_offsets.size ());
 
@@ -531,7 +531,7 @@ objfile_relocate1 (struct objfile *objfile,
 
 void
 objfile_relocate (struct objfile *objfile,
-		  gdb::array_view<const CORE_ADDR> new_offsets)
+		  gdb::span<const CORE_ADDR> new_offsets)
 {
   int changed = 0;
 
@@ -834,8 +834,8 @@ filter_overlapping_sections (struct obj_section **map, int map_size)
 	      struct gdbarch *const gdbarch = objf1->arch ();
 
 	      complaint (_("unexpected overlap between:\n"
-			   " (A) section `%s' from `%s' [%s, %s)\n"
-			   " (B) section `%s' from `%s' [%s, %s).\n"
+			   " (A) section \"%s\" from \"%s\" [%s, %s)\n"
+			   " (B) section \"%s\" from \"%s\" [%s, %s).\n"
 			   "Will ignore section B"),
 			 bfd_section_name (bfds1), objfile_name (objf1),
 			 paddress (gdbarch, sect1_addr),
@@ -927,7 +927,7 @@ bsearch_cmp (const void *key, const void *elt)
   return 1;
 }
 
-/* Returns a section whose range includes PC or NULL if none found.   */
+/* Returns a section whose range includes PC or NULL if none found.  */
 
 struct obj_section *
 find_pc_section (CORE_ADDR pc)

@@ -105,6 +105,11 @@ END_RELOC_NUMBERS (R_RISCV_max)
 #define R_RISCV_GPREL_S           (R_RISCV_max + 4)
 #define R_RISCV_TPREL_I           (R_RISCV_max + 5)
 #define R_RISCV_TPREL_S           (R_RISCV_max + 6)
+#define R_RISCV_TABLE_JUMP        (R_RISCV_max + 7)
+#define R_RISCV_TLSDESC_IE_HI     (R_RISCV_max + 8)
+#define R_RISCV_TLSDESC_IE_LO     (R_RISCV_max + 9)
+#define R_RISCV_TLSDESC_LE_HI     (R_RISCV_max + 10)
+#define R_RISCV_TLSDESC_LE_LO     (R_RISCV_max + 11)
 
 /* Processor specific flags for the ELF header e_flags field.  */
 
@@ -132,6 +137,10 @@ END_RELOC_NUMBERS (R_RISCV_max)
 /* The name of the global pointer symbol.  */
 #define RISCV_GP_SYMBOL "__global_pointer$"
 
+#define RISCV_TABLE_JUMP_BASE_SYMBOL "__jvt_base$"
+
+#define TABLE_JUMP_SEC_NAME ".riscv.jvt"
+
 /* Processor specific dynamic array tags.  */
 #define DT_RISCV_VARIANT_CC (DT_LOPROC + 1)
 
@@ -158,7 +167,17 @@ enum
   Tag_RISCV_unaligned_access = 6,
   Tag_RISCV_priv_spec = 8,
   Tag_RISCV_priv_spec_minor = 10,
-  Tag_RISCV_priv_spec_revision = 12
+  Tag_RISCV_priv_spec_revision = 12,
+  Tag_RISCV_atomic_abi = 14
+};
+
+/* Values of Tag_RISCV_atomic_abi.  */
+enum
+{
+  RISCV_ATOMIC_ABI_UNKNOWN = 0,
+  RISCV_ATOMIC_ABI_A6C = 1,
+  RISCV_ATOMIC_ABI_A6S = 2,
+  RISCV_ATOMIC_ABI_A7 = 3
 };
 
 #endif /* _ELF_RISCV_H */

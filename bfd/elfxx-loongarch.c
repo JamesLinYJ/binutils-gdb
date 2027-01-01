@@ -124,10 +124,13 @@ static loongarch_reloc_howto_type loongarch_howto_table[] =
 	 NULL,				  /* adjust_reloc_bits */
 	 NULL),				  /* larch_reloc_type_name */
 
+  /* R_LARCH_RELATIVE is a dynamic relocation normally created by the
+     linker.  Its field is 4 bytes for LA32 and 8 bytes for
+     LA64, so a single fixed howto size cannot describe it.  */
   LOONGARCH_HOWTO (R_LARCH_RELATIVE,	  /* type (3).  */
 	 0,				  /* rightshift */
-	 4,				  /* size */
-	 32,				  /* bitsize */
+	 0,				  /* size.  Variable.  */
+	 0,				  /* bitsize.  Variable.  */
 	 false,				  /* pc_relative */
 	 0,				  /* bitpos */
 	 complain_overflow_dont,	  /* complain_on_overflow */
@@ -158,10 +161,13 @@ static loongarch_reloc_howto_type loongarch_howto_table[] =
 	 NULL,				  /* adjust_reloc_bits */
 	 NULL),				  /* larch_reloc_type_name */
 
+  /* R_LARCH_JUMP_SLOT is a dynamic relocation normally created by the
+     linker.  Its field is 4 bytes for LA32 and 8 bytes for
+     LA64, so a single fixed howto size cannot describe it.  */
   LOONGARCH_HOWTO (R_LARCH_JUMP_SLOT,	  /* type (5).  */
 	 0,				  /* rightshift */
-	 8,				  /* size */
-	 64,				  /* bitsize */
+	 0,				  /* size.  Variable.  */
+	 0,				  /* bitsize.  Variable.  */
 	 false,				  /* pc_relative */
 	 0,				  /* bitpos */
 	 complain_overflow_bitfield,	  /* complain_on_overflow */
@@ -278,10 +284,13 @@ static loongarch_reloc_howto_type loongarch_howto_table[] =
 	 NULL,				  /* adjust_reloc_bits */
 	 NULL),				  /* larch_reloc_type_name */
 
+  /* R_LARCH_IRELATIVE is a dynamic relocation normally created by the
+     linker.  Its field is 4 bytes for LA32 and 8 bytes for
+     LA64, so a single fixed howto size cannot describe it.  */
   LOONGARCH_HOWTO (R_LARCH_IRELATIVE,	  /* type (12).  */
 	 0,				  /* rightshift */
-	 8,				  /* size */
-	 64,				  /* bitsize */
+	 0,				  /* size.  Variable.  */
+	 0,				  /* bitsize.  Variable.  */
 	 false,				  /* pc_relative */
 	 0,				  /* bitpos */
 	 complain_overflow_dont,	  /* complain_on_overflow */
@@ -1797,7 +1806,7 @@ static loongarch_reloc_howto_type loongarch_howto_table[] =
 
   LOONGARCH_HOWTO (R_LARCH_TLS_LE_ADD_R,	/* type (122).  */
 	 0,					/* rightshift.  */
-	 0,					/* size.  */
+	 4,					/* size.  */
 	 0,					/* bitsize.  */
 	 false,					/* pc_relative.  */
 	 0,					/* bitpos.  */
@@ -2372,6 +2381,11 @@ loongarch_elf_add_sub_reloc (bfd *abfd,
       break;
     }
 
+  /* Preserve the bits outside the relocation field.  This matters for
+     ADD6 and SUB6, which update only the low six bits of a byte.  */
+  relocation = ((old_value & ~howto->dst_mask)
+		| (relocation & howto->dst_mask));
+
   bfd_put (howto->bitsize, abfd, relocation, data + reloc_entry->address);
 
   return bfd_reloc_ok;
@@ -2411,7 +2425,12 @@ loongarch_elf_add_sub_reloc_uleb128 (bfd *abfd,
 
   bfd_byte *contents = data;
   bfd_byte *p = contents + octets;
-  bfd_byte *endp = contents + input_section->size;
+  /* With --gc-sections, .eh_frame optimization can discard FDEs for
+     removed functions and duplicate CIEs, making the section size smaller
+     than rawsize.  The contents buffer still holds the original input
+     section, so use rawsize to read the complete ULEB128 field.  */
+  bfd_byte *endp
+    = contents + bfd_get_section_limit_octets (abfd, input_section);
   bfd_vma old_value = _bfd_safe_read_leb128 (abfd, &p, false, endp);
   endp = p;
   p = contents + octets;
@@ -2428,7 +2447,7 @@ loongarch_elf_add_sub_reloc_uleb128 (bfd *abfd,
       break;
     }
 
-  if (7 * len < sizeof (bfd_vma))
+  if (len != 0 && 7 * len < sizeof (bfd_vma) * 8)
     {
       bfd_vma mask = ((bfd_vma) 1 << (7 * len)) - 1;
       relocation = relocation & mask;
@@ -2444,6 +2463,12 @@ bfd_byte *
 loongarch_write_unsigned_leb128 (bfd_byte *p, size_t len, bfd_vma value)
 {
   bfd_byte c;
+
+  /* A zero-length field has no bytes to write.  Returning early also
+     avoids wrapping LEN when it is decremented below zero.  */
+  if (len == 0)
+    return p;
+
   do
     {
       c = value & 0x7f;

@@ -380,7 +380,7 @@ maint_print_all_sections (const char *header, bfd *abfd, objfile *objfile,
 {
   gdb_puts (header);
   gdb_stdout->wrap_here (8);
-  gdb_printf ("`%s', ", bfd_get_filename (abfd));
+  gdb_printf ("\"%s\", ", bfd_get_filename (abfd));
   gdb_stdout->wrap_here (8);
   gdb_printf (_("file type %s.\n"), bfd_get_target (abfd));
 
@@ -1230,7 +1230,8 @@ scoped_time_it::~scoped_time_it ()
 		     "user+sys %.03f, %.01f %% CPU\n",
 		     m_what, wall_ms / 1000.0, user_ms / 1000.0,
 		     sys_ms / 1000.0, user_plus_sys_ms / 1000.0,
-		     user_plus_sys_ms * 100.0 / wall_ms);
+		     (wall_ms == 0
+		      ? 0.0 : user_plus_sys_ms * 100.0 / wall_ms));
   gdb_stdlog->write_async_safe (str.data (), str.size ());
 }
 
@@ -1274,7 +1275,7 @@ maintenance_selftest (const char *args, int from_tty)
   gdb::option::process_options
     (&args, gdb::option::PROCESS_OPTIONS_UNKNOWN_IS_ERROR, grp);
   const gdb_argv argv (args);
-  selftests::run_tests (argv.as_array_view (), opts.verbose);
+  selftests::run_tests (argv.as_span (), opts.verbose);
 #else
   gdb_printf (_("\
 Selftests have been disabled for this build.\n"));

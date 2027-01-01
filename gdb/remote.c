@@ -84,6 +84,7 @@
 #include "cli/cli-style.h"
 #include "gdbsupport/remote-args.h"
 #include "finish-thread-state.h"
+#include <utility>
 
 /* The remote target.  */
 
@@ -388,6 +389,9 @@ enum {
   /* Support for memory tagging, allocation tag fetch/store
      packets and the tag violation stop replies.  */
   PACKET_memory_tagging_feature,
+
+  /* Support for the wide form of struct stat in vFile stat replies.  */
+  PACKET_stat64_feature,
 
   /* Support for the qIsAddressTagged packet.  */
   PACKET_qIsAddressTagged,
@@ -1018,12 +1022,12 @@ public:
 
   void mourn_inferior () override;
 
-  void pass_signals (gdb::array_view<const unsigned char>) override;
+  void pass_signals (gdb::span<const unsigned char>) override;
 
   int set_syscall_catchpoint (int, bool, int,
-			      gdb::array_view<const int>) override;
+			      gdb::span<const int>) override;
 
-  void program_signals (gdb::array_view<const unsigned char>) override;
+  void program_signals (gdb::span<const unsigned char>) override;
 
   bool thread_alive (ptid_t ptid) override;
 
@@ -1035,13 +1039,11 @@ public:
 
   const char *extra_thread_info (struct thread_info *) override;
 
-  ptid_t get_ada_task_ptid (long lwp, ULONGEST thread) override;
-
   thread_info *thread_handle_to_thread_info (const gdb_byte *thread_handle,
 					     int handle_len,
 					     inferior *inf) override;
 
-  gdb::array_view<const gdb_byte> thread_info_to_thread_handle (struct thread_info *tp)
+  gdb::span<const gdb_byte> thread_info_to_thread_handle (struct thread_info *tp)
     override;
 
   void stop (ptid_t) override;
@@ -1229,8 +1231,6 @@ public:
     enable_btrace (thread_info *tp, const struct btrace_config *conf) override;
 
   void disable_btrace (struct btrace_target_info *tinfo) override;
-
-  void teardown_btrace (struct btrace_target_info *tinfo) override;
 
   enum btrace_error read_btrace (struct btrace_data *data,
 				 struct btrace_target_info *btinfo,
@@ -2737,9 +2737,9 @@ add_packet_config_cmd (const unsigned int which_packet, const char *name,
   packet_config *config = &remote_protocol_packets[which_packet];
 
   gdb::unique_xmalloc_ptr<char> set_doc
-    = xstrprintf ("Set use of remote protocol `%s' packet.", name);
+    = xstrprintf ("Set use of remote protocol \"%s\" packet.", name);
   gdb::unique_xmalloc_ptr<char> show_doc
-    = xstrprintf ("Show current use of remote protocol `%s' packet.", name);
+    = xstrprintf ("Show current use of remote protocol \"%s\" packet.", name);
   /* set/show TITLE-packet {auto,on,off} */
   gdb::unique_xmalloc_ptr<char> cmd_name = xstrprintf ("%s-packet", title);
   set_show_commands cmds
@@ -3326,7 +3326,7 @@ record_currthread (struct remote_state *rs, ptid_t currthread)
    it can simply pass through to the inferior without reporting.  */
 
 void
-remote_target::pass_signals (gdb::array_view<const unsigned char> pass_signals)
+remote_target::pass_signals (gdb::span<const unsigned char> pass_signals)
 {
   if (m_features.packet_support (PACKET_QPassSignals) != PACKET_DISABLE)
     {
@@ -3376,7 +3376,7 @@ remote_target::pass_signals (gdb::array_view<const unsigned char> pass_signals)
 
 int
 remote_target::set_syscall_catchpoint (int pid, bool needed, int any_count,
-				       gdb::array_view<const int> syscall_counts)
+				       gdb::span<const int> syscall_counts)
 {
   const char *catch_packet;
   int n_sysno = 0;
@@ -3445,7 +3445,7 @@ remote_target::set_syscall_catchpoint (int pid, bool needed, int any_count,
    signals it should pass through to the inferior when detaching.  */
 
 void
-remote_target::program_signals (gdb::array_view<const unsigned char> signals)
+remote_target::program_signals (gdb::span<const unsigned char> signals)
 {
   if (m_features.packet_support (PACKET_QProgramSignals) != PACKET_DISABLE)
     {
@@ -4199,7 +4199,7 @@ remote_target::remote_threadlist_iterator (rmt_thread_action stepfunction,
 	break;
       /* Clear for later iterations.  */
       startflag = 0;
-      /* Setup to resume next batch of thread references, set nextthread.  */
+      /* Set up to resume next batch of thread references, set nextthread.  */
       if (result_count >= 1)
 	copy_threadref (&rs->nextthread,
 			&rs->resultthreadlist[result_count - 1]);
@@ -4737,15 +4737,6 @@ remote_target::static_tracepoint_markers_by_strid (const char *strid)
 }
 
 
-/* Implement the to_get_ada_task_ptid function for the remote targets.  */
-
-ptid_t
-remote_target::get_ada_task_ptid (long lwp, ULONGEST thread)
-{
-  return ptid_t (inferior_ptid.pid (), lwp);
-}
-
-
 /* Restart the remote side; this is an extended protocol operation.  */
 
 void
@@ -5234,7 +5225,7 @@ remote_target::process_initial_stop_replies (int from_tty)
       }
 
       /* If all threads of an inferior were already stopped, we
-	 haven't setup the inferior yet.  */
+	 haven't set up the inferior yet.  */
       for (inferior *inf : all_non_exited_inferiors (this))
 	{
 	  if (inf->needs_setup)
@@ -5350,12 +5341,12 @@ get_semicolon_delimited_hex_as_string (const char **ptr)
   return str;
 }
 
-/* See declaration in class above.   */
+/* See declaration in class above.  */
 
 remote_exec_and_args_info
 remote_target::fetch_remote_executable_and_arguments ()
 {
-  /* Setup some constants.  This helps keep the return lines shorter in the
+  /* Set up some constants.  This helps keep the return lines shorter in the
      rest of this function.  */
   constexpr remote_exec_and_args_info::state UNKNOWN
     = remote_exec_and_args_info::state::UNKNOWN;
@@ -6199,6 +6190,8 @@ static const struct protocol_feature remote_protocol_features[] = {
   { "no-resumed", PACKET_DISABLE, remote_supported_packet, PACKET_no_resumed },
   { "memory-tagging", PACKET_DISABLE, remote_supported_packet,
     PACKET_memory_tagging_feature },
+  { "stat64", PACKET_DISABLE, remote_supported_packet,
+    PACKET_stat64_feature },
   { "error-message", PACKET_ENABLE, remote_supported_packet,
     PACKET_accept_error_message },
   { "binary-upload", PACKET_DISABLE, remote_supported_packet, PACKET_x },
@@ -6308,6 +6301,10 @@ remote_target::remote_query_supported ()
       if (m_features.packet_set_cmd_state (PACKET_QThreadOptions)
 	  != AUTO_BOOLEAN_FALSE)
 	remote_query_supported_append (&q, "QThreadOptions+");
+
+      if (m_features.packet_set_cmd_state (PACKET_stat64_feature)
+	  != AUTO_BOOLEAN_FALSE)
+	remote_query_supported_append (&q, "stat64+");
 
       if (m_features.packet_set_cmd_state (PACKET_no_resumed)
 	  != AUTO_BOOLEAN_FALSE)
@@ -12550,7 +12547,7 @@ remote_target::rcmd (const char *command, struct ui_file *outbuf)
 
   if ((strlen (rs->buf.data ()) + strlen (command) * 2 + 8/*misc*/)
       > get_remote_packet_size ())
-    error (_("\"%ps\" command ``%s'' is too long."),
+    error (_("\"%ps\" command \"%s\" is too long."),
 	   styled_string (command_style.style (), "monitor"),
 	   command);
 
@@ -12628,7 +12625,7 @@ struct cli_packet_command_callbacks : public send_remote_packet_callbacks
   /* Called before the packet is sent.  BUF is the packet content before
      the protocol specific prefix, suffix, and escaping is added.  */
 
-  void sending (gdb::array_view<const char> &buf) override
+  void sending (gdb::span<const char> &buf) override
   {
     gdb_puts ("sending: ");
     print_packet (buf);
@@ -12637,7 +12634,7 @@ struct cli_packet_command_callbacks : public send_remote_packet_callbacks
 
   /* Called with BUF, the reply from the remote target.  */
 
-  void received (gdb::array_view<const char> &buf) override
+  void received (gdb::span<const char> &buf) override
   {
     gdb_puts ("received: \"");
     print_packet (buf);
@@ -12650,7 +12647,7 @@ private:
      '\x??' with '??' replaced by the hexadecimal value of the byte.  */
 
   static void
-  print_packet (gdb::array_view<const char> &buf)
+  print_packet (gdb::span<const char> &buf)
   {
     string_file stb;
 
@@ -12670,7 +12667,7 @@ private:
 /* See remote.h.  */
 
 void
-send_remote_packet (gdb::array_view<const char> &buf,
+send_remote_packet (gdb::span<const char> &buf,
 		    send_remote_packet_callbacks *callbacks)
 {
   if (buf.size () == 0 || buf.data ()[0] == '\0')
@@ -12689,7 +12686,7 @@ send_remote_packet (gdb::array_view<const char> &buf,
   if (bytes < 0)
     error (_("error while fetching packet from remote target"));
 
-  gdb::array_view<const char> view (&rs->buf[0], bytes);
+  gdb::span<const char> view (&rs->buf[0], bytes);
   callbacks->received (view);
 }
 
@@ -12699,8 +12696,8 @@ static void
 cli_packet_command (const char *args, int from_tty)
 {
   cli_packet_command_callbacks cb;
-  gdb::array_view<const char> view
-    = gdb::make_array_view (args, args == nullptr ? 0 : strlen (args));
+  gdb::span<const char> view
+    = gdb::make_span (args, args == nullptr ? 0 : strlen (args));
   send_remote_packet (view, &cb);
 }
 
@@ -13667,7 +13664,11 @@ remote_target::fileio_readlink (struct inferior *inf, const char *filename,
    remote syscall reply.  EXPECTED_LEN is the length returned from the
    fstat or stat call, this the length of the returned data (in ATTACHMENT)
    once it has been decoded.  The fstat/stat result (from the ATTACHMENT
-   data) is to be placed in ST.  */
+   data) is to be placed in ST.
+
+   The reply holds either a struct fio_stat or, if the stat64 feature was
+   negotiated, the wider struct fio_stat_wide; the two are distinguished
+   by their length.  */
 
 static int
 fileio_process_fstat_and_lstat_reply (const char *attachment,
@@ -13675,21 +13676,24 @@ fileio_process_fstat_and_lstat_reply (const char *attachment,
 				      int expected_len,
 				      struct stat *st)
 {
-  struct fio_stat fst;
+  gdb_byte buf[sizeof (struct fio_stat_wide)];
 
   int read_len
     = remote_unescape_input ((gdb_byte *) attachment, attachment_len,
-			     (gdb_byte *) &fst, sizeof (fst));
+			     buf, sizeof (buf));
 
   if (read_len != expected_len)
     error (_("vFile:fstat returned %d, but %d bytes."),
 	   expected_len, read_len);
 
-  if (read_len != sizeof (fst))
-    error (_("vFile:fstat returned %d bytes, but expecting %d."),
-	   read_len, (int) sizeof (fst));
-
-  remote_fileio_to_host_stat (&fst, st);
+  if (read_len == sizeof (struct fio_stat_wide))
+    remote_fileio_wide_to_host_stat ((struct fio_stat_wide *) buf, st);
+  else if (read_len == sizeof (struct fio_stat))
+    remote_fileio_to_host_stat ((struct fio_stat *) buf, st);
+  else
+    error (_("vFile:fstat returned %d bytes, but expecting %d or %d."),
+	   read_len, (int) sizeof (struct fio_stat),
+	   (int) sizeof (struct fio_stat_wide));
 
   return 0;
 }
@@ -13880,9 +13884,7 @@ public:
   /* Release ownership of the file descriptor, and return it.  */
   ATTRIBUTE_UNUSED_RESULT int release () noexcept
   {
-    int fd = m_fd;
-    m_fd = -1;
-    return fd;
+    return std::exchange (m_fd, -1);
   }
 
   /* Return the owned file descriptor.  */
@@ -15719,15 +15721,6 @@ remote_target::disable_btrace (struct btrace_target_info *tinfo)
   delete tinfo;
 }
 
-/* Teardown branch tracing.  */
-
-void
-remote_target::teardown_btrace (struct btrace_target_info *tinfo)
-{
-  /* We must not talk to the target during teardown.  */
-  delete tinfo;
-}
-
 /* Read the branch trace.  */
 
 enum btrace_error
@@ -15881,7 +15874,7 @@ remote_target::thread_handle_to_thread_info (const gdb_byte *thread_handle,
   return NULL;
 }
 
-gdb::array_view<const gdb_byte>
+gdb::span<const gdb_byte>
 remote_target::thread_info_to_thread_handle (struct thread_info *tp)
 {
   remote_thread_info *priv = get_remote_thread_info (tp);
@@ -16518,7 +16511,7 @@ test_memory_tagging_functions ()
   config->support = PACKET_ENABLE;
   SELF_CHECK (remote.supports_memory_tagging () == true);
 
-  /* Setup testing.  */
+  /* Set up testing.  */
   gdb::char_vector packet;
   gdb::byte_vector tags, bv;
   std::string expected, reply;
@@ -16635,7 +16628,7 @@ test_memory_tagging_functions ()
   /* On the previous tests, qIsAddressTagged packet was auto detected and set
      as supported.  But an empty reply means the packet is unsupported, so for
      testing the empty reply the support is reset to unknown state, otherwise
-     packet_ok will complain.   */
+     packet_ok will complain.  */
   remote.m_features.m_protocol_packets[PACKET_qIsAddressTagged].support =
     PACKET_SUPPORT_UNKNOWN;
   SELF_CHECK (check_is_address_tagged_reply (&remote, packet, is_tagged) ==
@@ -16711,8 +16704,8 @@ Send an arbitrary packet to a remote target.\n\
    maintenance packet TEXT\n\
 If GDB is talking to an inferior via the GDB serial protocol, then\n\
 this command sends the string TEXT to the inferior, and displays the\n\
-response packet.  GDB supplies the initial `$' character, and the\n\
-terminating `#' character and checksum."),
+response packet.  GDB supplies the initial \"$\" character, and the\n\
+terminating \"#\" character and checksum."),
 	   &maintenancelist);
 
   set_show_commands remotebreak_cmds
@@ -17043,6 +17036,9 @@ Show the maximum size of the address (in bits) in a memory packet."), NULL,
   add_packet_config_cmd (PACKET_memory_tagging_feature,
 			 "memory-tagging-feature", "memory-tagging-feature", 0);
 
+  add_packet_config_cmd (PACKET_stat64_feature,
+			 "stat64-feature", "stat64-feature", 0);
+
   add_packet_config_cmd (PACKET_qIsAddressTagged,
 			 "qIsAddressTagged", "memory-tagging-address-check", 0);
 
@@ -17099,8 +17095,8 @@ Show the maximum size of the address (in bits) in a memory packet."), NULL,
      documentation).  */
   add_setshow_auto_boolean_cmd ("Z-packet", class_obscure,
 				&remote_Z_packet_detect, _("\
-Set use of remote protocol `Z' packets."), _("\
-Show use of remote protocol `Z' packets."), _("\
+Set use of remote protocol \"Z\" packets."), _("\
+Show use of remote protocol \"Z\" packets."), _("\
 When set, GDB will attempt to use the remote breakpoint and watchpoint\n\
 packets."),
 				set_remote_protocol_Z_packet_cmd,

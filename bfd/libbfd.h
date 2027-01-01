@@ -47,8 +47,10 @@ extern "C" {
 
 struct bfd_in_memory
 {
-  /* Size of buffer.  */
+  /* Logical size of buffer.  */
   bfd_size_type size;
+  /* Number of bytes allocated for buffer.  */
+  bfd_size_type capacity;
   /* Buffer holding contents of BFD.  */
   bfd_byte *buffer;
 };
@@ -2806,6 +2808,7 @@ static const char *const bfd_reloc_code_real_names[] = { "@@uninitialized@@",
   "BFD_RELOC_XTENSA_NDIFF16",
   "BFD_RELOC_XTENSA_NDIFF32",
   "BFD_RELOC_XTENSA_PDIFF_ULEB128",
+  "BFD_RELOC_XTENSA_32_ABS",
   "BFD_RELOC_Z80_DISP8",
   "BFD_RELOC_Z80_BYTE0",
   "BFD_RELOC_Z80_BYTE1",

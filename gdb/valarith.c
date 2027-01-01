@@ -113,7 +113,7 @@ value_ptrdiff (struct value *arg1, struct value *arg2)
 
   if (check_typedef (type1->target_type ())->length ()
       != check_typedef (type2->target_type ())->length ())
-    error (_("First argument of `-' is a pointer and "
+    error (_("First argument of \"-\" is a pointer and "
 	     "second argument is neither\n"
 	     "an integer nor a pointer of the same type."));
 
@@ -336,7 +336,7 @@ unop_user_defined_p (enum exp_opcode op, struct value *arg1)
    situations or combinations thereof.  */
 
 static struct value *
-value_user_defined_cpp_op (gdb::array_view<value *> args, char *oper,
+value_user_defined_cpp_op (gdb::span<value *> args, char *oper,
 			   int *static_memfuncp, enum noside noside)
 {
 
@@ -367,7 +367,7 @@ value_user_defined_cpp_op (gdb::array_view<value *> args, char *oper,
    function, otherwise return NULL.  */
 
 static struct value *
-value_user_defined_op (struct value **argp, gdb::array_view<value *> args,
+value_user_defined_op (struct value **argp, gdb::span<value *> args,
 		       char *name, int *static_memfuncp, enum noside noside)
 {
   struct value *result = NULL;
@@ -411,7 +411,7 @@ value_x_binop (struct value *arg1, struct value *arg2, enum exp_opcode op,
     error (_("Can't do that binary op on that type"));	/* FIXME be explicit */
 
   value *argvec_storage[3];
-  gdb::array_view<value *> argvec = argvec_storage;
+  gdb::span<value *> argvec = argvec_storage;
 
   argvec[1] = value_addr (arg1);
   argvec[2] = arg2;
@@ -524,7 +524,7 @@ value_x_binop (struct value *arg1, struct value *arg2, enum exp_opcode op,
       error (_("Invalid binary operation specified."));
     }
 
-  argvec[0] = value_user_defined_op (&arg1, argvec.slice (1), tstr,
+  argvec[0] = value_user_defined_op (&arg1, argvec.subspan (1), tstr,
 				     &static_memfuncp, noside);
 
   if (argvec[0])
@@ -532,7 +532,7 @@ value_x_binop (struct value *arg1, struct value *arg2, enum exp_opcode op,
       if (static_memfuncp)
 	{
 	  argvec[1] = argvec[0];
-	  argvec = argvec.slice (1);
+	  argvec = argvec.subspan (1);
 	}
       if (argvec[0]->type ()->code () == TYPE_CODE_XMETHOD)
 	{
@@ -541,13 +541,13 @@ value_x_binop (struct value *arg1, struct value *arg2, enum exp_opcode op,
 	  if (noside == EVAL_AVOID_SIDE_EFFECTS)
 	    {
 	      struct type *return_type
-		= argvec[0]->result_type_of_xmethod (argvec.slice (1));
+		= argvec[0]->result_type_of_xmethod (argvec.subspan (1));
 
 	      if (return_type == NULL)
 		error (_("Xmethod is missing return type."));
 	      return value::zero (return_type, arg1->lval ());
 	    }
-	  return argvec[0]->call_xmethod (argvec.slice (1));
+	  return argvec[0]->call_xmethod (argvec.subspan (1));
 	}
       if (noside == EVAL_AVOID_SIDE_EFFECTS)
 	{
@@ -557,7 +557,7 @@ value_x_binop (struct value *arg1, struct value *arg2, enum exp_opcode op,
 	  return value::zero (return_type, arg1->lval ());
 	}
       return call_function_by_hand (argvec[0], NULL,
-				    argvec.slice (1, 2 - static_memfuncp));
+				    argvec.subspan (1, 2 - static_memfuncp));
     }
   throw_error (NOT_FOUND_ERROR,
 	       _("member function %ps not found"),
@@ -587,7 +587,7 @@ value_x_unop (struct value *arg1, enum exp_opcode op, enum noside noside)
     error (_("Can't do that unary op on that type"));	/* FIXME be explicit */
 
   value *argvec_storage[3];
-  gdb::array_view<value *> argvec = argvec_storage;
+  gdb::span<value *> argvec = argvec_storage;
 
   argvec[1] = value_addr (arg1);
   argvec[2] = 0;
@@ -638,7 +638,7 @@ value_x_unop (struct value *arg1, enum exp_opcode op, enum noside noside)
       error (_("Invalid unary operation specified."));
     }
 
-  argvec[0] = value_user_defined_op (&arg1, argvec.slice (1, nargs), tstr,
+  argvec[0] = value_user_defined_op (&arg1, argvec.subspan (1, nargs), tstr,
 				     &static_memfuncp, noside);
 
   if (argvec[0])
@@ -646,7 +646,7 @@ value_x_unop (struct value *arg1, enum exp_opcode op, enum noside noside)
       if (static_memfuncp)
 	{
 	  argvec[1] = argvec[0];
-	  argvec = argvec.slice (1);
+	  argvec = argvec.subspan (1);
 	}
       if (argvec[0]->type ()->code () == TYPE_CODE_XMETHOD)
 	{
@@ -655,13 +655,14 @@ value_x_unop (struct value *arg1, enum exp_opcode op, enum noside noside)
 	  if (noside == EVAL_AVOID_SIDE_EFFECTS)
 	    {
 	      struct type *return_type
-		= argvec[0]->result_type_of_xmethod (argvec[1]);
+		= (argvec[0]->result_type_of_xmethod
+		   (gdb::make_span (&argvec[1], 1)));
 
 	      if (return_type == NULL)
 		error (_("Xmethod is missing return type."));
 	      return value::zero (return_type, arg1->lval ());
 	    }
-	  return argvec[0]->call_xmethod (argvec[1]);
+	  return argvec[0]->call_xmethod (gdb::make_span (&argvec[1], 1));
 	}
       if (noside == EVAL_AVOID_SIDE_EFFECTS)
 	{
@@ -671,7 +672,7 @@ value_x_unop (struct value *arg1, enum exp_opcode op, enum noside noside)
 	  return value::zero (return_type, arg1->lval ());
 	}
       return call_function_by_hand (argvec[0], NULL,
-				    argvec.slice (1, nargs));
+				    argvec.subspan (1, nargs));
     }
   throw_error (NOT_FOUND_ERROR,
 	       _("member function %ps not found"),
@@ -732,11 +733,11 @@ value_concat (struct value *arg1, struct value *arg2)
 						lowbound + n_elts - 1);
 
   struct value *result = value::allocate (atype);
-  gdb::array_view<gdb_byte> contents = result->contents_raw ();
-  gdb::array_view<const gdb_byte> lhs_contents = arg1->contents ();
-  gdb::array_view<const gdb_byte> rhs_contents = arg2->contents ();
-  gdb::copy (lhs_contents, contents.slice (0, lhs_contents.size ()));
-  gdb::copy (rhs_contents, contents.slice (lhs_contents.size ()));
+  gdb::span<gdb_byte> contents = result->contents_raw ();
+  gdb::span<const gdb_byte> lhs_contents = arg1->contents ();
+  gdb::span<const gdb_byte> rhs_contents = arg2->contents ();
+  gdb::copy (lhs_contents, contents.subspan (0, lhs_contents.size ()));
+  gdb::copy (rhs_contents, contents.subspan (lhs_contents.size ()));
 
   return result;
 }
@@ -1415,13 +1416,13 @@ value_vector_widen (struct value *scalar_value, struct type *vector_type)
     error (_("conversion of scalar to vector involves truncation"));
 
   value *val = value::allocate (vector_type);
-  gdb::array_view<gdb_byte> val_contents = val->contents_writeable ();
+  gdb::span<gdb_byte> val_contents = val->contents_writeable ();
   int elt_len = eltype->length ();
 
   for (i = 0; i < high_bound - low_bound + 1; i++)
     /* Duplicate the contents of elval into the destination vector.  */
-    copy (elval->contents_all (),
-	  val_contents.slice (i * elt_len, elt_len));
+    gdb::copy (elval->contents_all (),
+	       val_contents.subspan (i * elt_len, elt_len));
 
   return val;
 }
@@ -1462,14 +1463,14 @@ vector_binop (struct value *val1, struct value *val2, enum exp_opcode op)
     error (_("Cannot perform operation on vectors with different types"));
 
   value *val = value::allocate (type1);
-  gdb::array_view<gdb_byte> val_contents = val->contents_writeable ();
+  gdb::span<gdb_byte> val_contents = val->contents_writeable ();
   scoped_value_mark mark;
   for (i = 0; i < high_bound1 - low_bound1 + 1; i++)
     {
       value *tmp = value_binop (value_subscript (val1, i),
 				value_subscript (val2, i), op);
-      copy (tmp->contents_all (),
-	    val_contents.slice (i * elsize, elsize));
+      gdb::copy (tmp->contents_all (),
+		 val_contents.subspan (i * elsize, elsize));
      }
 
   return val;
@@ -1757,14 +1758,14 @@ value_neg (struct value *arg1)
       if (!get_array_bounds (type, &low_bound, &high_bound))
 	error (_("Could not determine the vector bounds"));
 
-      gdb::array_view<gdb_byte> val_contents = val->contents_writeable ();
+      gdb::span<gdb_byte> val_contents = val->contents_writeable ();
       int elt_len = eltype->length ();
 
       for (i = 0; i < high_bound - low_bound + 1; i++)
 	{
 	  value *tmp = value_neg (value_subscript (arg1, i));
-	  copy (tmp->contents_all (),
-		val_contents.slice (i * elt_len, elt_len));
+	  gdb::copy (tmp->contents_all (),
+		     val_contents.subspan (i * elt_len, elt_len));
 	}
       return val;
     }
@@ -1808,14 +1809,14 @@ value_complement (struct value *arg1)
 	error (_("Could not determine the vector bounds"));
 
       val = value::allocate (type);
-      gdb::array_view<gdb_byte> val_contents = val->contents_writeable ();
+      gdb::span<gdb_byte> val_contents = val->contents_writeable ();
       int elt_len = eltype->length ();
 
       for (i = 0; i < high_bound - low_bound + 1; i++)
 	{
 	  value *tmp = value_complement (value_subscript (arg1, i));
-	  copy (tmp->contents_all (),
-		val_contents.slice (i * elt_len, elt_len));
+	  gdb::copy (tmp->contents_all (),
+		     val_contents.subspan (i * elt_len, elt_len));
 	}
     }
   else if (type->code () == TYPE_CODE_COMPLEX)

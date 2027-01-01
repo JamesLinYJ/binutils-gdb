@@ -282,7 +282,6 @@ V_IDENTIFIER [*?.$_a-zA-Z\[\]\-\!\^\\]([*?.$_a-zA-Z0-9\[\]\-\!\^\\]|::)*
 <SCRIPT,EXPRESSION>"NEXT"		{ RTOKEN(NEXT); }
 <SCRIPT,EXPRESSION>"SIZEOF_HEADERS"	{ RTOKEN(SIZEOF_HEADERS); }
 <SCRIPT,EXPRESSION>"SEGMENT_START"	{ RTOKEN(SEGMENT_START); }
-<SCRIPT>"MAP"				{ RTOKEN(MAP); }
 <SCRIPT,EXPRESSION>"SIZEOF"		{ RTOKEN(SIZEOF); }
 <SCRIPT>"TARGET"			{ RTOKEN(TARGET_K); }
 <SCRIPT>"SEARCH_DIR"			{ RTOKEN(SEARCH_DIR); }
@@ -362,7 +361,6 @@ V_IDENTIFIER [*?.$_a-zA-Z\[\]\-\!\^\\]([*?.$_a-zA-Z0-9\[\]\-\!\^\\]|::)*
 <MRI>"CHIP"			{ RTOKEN(CHIP); }
 <MRI>"BASE"			{ RTOKEN(BASE); }
 <MRI>"ALIAS"			{ RTOKEN(ALIAS); }
-<MRI>"TRUNCATE"			{ RTOKEN(TRUNCATE); }
 <MRI>"LOAD"			{ RTOKEN(LOAD); }
 <MRI>"PUBLIC"			{ RTOKEN(PUBLIC); }
 <MRI>"ORDER"			{ RTOKEN(ORDER); }
@@ -379,7 +377,6 @@ V_IDENTIFIER [*?.$_a-zA-Z\[\]\-\!\^\\]([*?.$_a-zA-Z0-9\[\]\-\!\^\\]|::)*
 <MRI>"chip"			{ RTOKEN(CHIP); }
 <MRI>"base"			{ RTOKEN(BASE); }
 <MRI>"alias"			{ RTOKEN(ALIAS); }
-<MRI>"truncate"			{ RTOKEN(TRUNCATE); }
 <MRI>"load"			{ RTOKEN(LOAD); }
 <MRI>"public"			{ RTOKEN(PUBLIC); }
 <MRI>"order"			{ RTOKEN(ORDER); }
@@ -495,7 +492,7 @@ V_IDENTIFIER [*?.$_a-zA-Z\[\]\-\!\^\\]([*?.$_a-zA-Z0-9\[\]\-\!\^\\]|::)*
   return END;
 }
 
-<SCRIPT,WILD,MRI,VERS_START,VERS_SCRIPT,VERS_NODE>.	lex_warn_invalid (_(" in script"), yytext);
+<SCRIPT,WILD,MRI,VERS_START,VERS_SCRIPT,VERS_NODE,INPUTLIST>.	lex_warn_invalid (_(" in script"), yytext);
 <EXPRESSION>.	lex_warn_invalid (_(" in expression"), yytext);
 
 %%
@@ -737,7 +734,7 @@ lex_warn_invalid (char *where, char *what)
 
   if (! ISPRINT (*what))
     {
-      sprintf (buf, "\\%03o", *(unsigned char *) what);
+      sprintf (buf, "0x%02x", *(unsigned char *) what);
       what = buf;
     }
 

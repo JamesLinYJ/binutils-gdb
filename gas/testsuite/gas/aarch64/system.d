@@ -57,7 +57,7 @@ Disassembly of section \.text:
 .*:	d503249f 	(hint	#0x24|bti	j)
 .*:	d50324bf 	hint	#0x25
 .*:	d50324df 	(hint	#0x26|bti	jc)
-.*:	d50324ff 	hint	#0x27
+.*:	d50324ff 	(hint	#0x27|pacm)
 .*:	d503251f 	(hint	#0x28|chkfeat	x16)
 .*:	d503253f 	hint	#0x29
 .*:	d503255f 	hint	#0x2a
@@ -72,9 +72,9 @@ Disassembly of section \.text:
 .*:	d503267f 	(hint	#0x33|shuh	ph)
 .*:	d503269f 	(hint	#0x34|stcph)
 .*:	d50326bf 	hint	#0x35
-.*:	d50326df 	hint	#0x36
-.*:	d50326ff 	hint	#0x37
-.*:	d503271f 	hint	#0x38
+.*:	d50326df 	(hint	#0x36|srls)
+.*:	d50326ff 	(hint	#0x37|srls	stshstrm)
+.*:	d503271f 	(hint	#0x38|slbnd)
 .*:	d503273f 	hint	#0x39
 .*:	d503275f 	hint	#0x3a
 .*:	d503277f 	hint	#0x3b

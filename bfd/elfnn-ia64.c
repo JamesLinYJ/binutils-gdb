@@ -384,9 +384,8 @@ elfNN_ia64_relax_section (bfd *abfd, asection *sec,
   symtab_hdr = &elf_symtab_hdr (abfd);
 
   /* Load the relocations for this section.  */
-  internal_relocs = (_bfd_elf_link_read_relocs
-		     (abfd, sec, NULL, (Elf_Internal_Rela *) NULL,
-		      link_info->keep_memory));
+  internal_relocs = _bfd_elf_link_read_relocs (abfd, sec, NULL, NULL,
+					       link_info->keep_memory);
   if (internal_relocs == NULL)
     return false;
 
@@ -2856,6 +2855,10 @@ allocate_dynrel_entries (struct elfNN_ia64_dyn_sym_info *dyn_i,
   shared = bfd_link_pic (x->info);
   resolved_zero = (dyn_i->h
 		   && ELF_ST_VISIBILITY (dyn_i->h->other)
+		   /* The linker_def symbols like __ehdr_start may be
+		      undefweak for now, but will be guaranteed to be
+		      defined later.  */
+		   && !dyn_i->h->root.linker_def
 		   && dyn_i->h->root.type == bfd_link_hash_undefweak);
 
   /* Take care of the GOT and PLT relocations.  */
@@ -3794,7 +3797,9 @@ elfNN_ia64_relocate_section (struct bfd_link_info *info,
     }
 
   gp_val = _bfd_get_gp_value (info->output_bfd);
-  srel = get_reloc_section (input_bfd, info, input_section, false);
+  srel = NULL;
+  if (!bfd_link_relocatable (info))
+    srel = get_reloc_section (input_bfd, info, input_section, false);
 
   rel = relocs;
   relend = relocs + input_section->reloc_count;
@@ -3805,7 +3810,7 @@ elfNN_ia64_relocate_section (struct bfd_link_info *info,
       bfd_reloc_status_type r;
       reloc_howto_type *howto;
       unsigned long r_symndx;
-      Elf_Internal_Sym *sym;
+      const Elf_Internal_Sym *sym;
       unsigned int r_type;
       bfd_vma value;
       asection *sym_sec;

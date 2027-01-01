@@ -400,7 +400,7 @@ exec_file_attach (const char *filename, int from_tty)
     }
   else
     {
-      int load_via_target = 0;
+      bool load_via_target = false;
       const char *scratch_pathname, *canonical_pathname;
       int scratch_chan;
       char **matching;
@@ -410,7 +410,7 @@ exec_file_attach (const char *filename, int from_tty)
 	  if (target_filesystem_is_local ())
 	    filename += strlen (TARGET_SYSROOT_PREFIX);
 	  else
-	    load_via_target = 1;
+	    load_via_target = true;
 	}
 
       gdb::unique_xmalloc_ptr<char> canonical_storage, scratch_storage;
@@ -459,47 +459,37 @@ exec_file_attach (const char *filename, int from_tty)
 	  canonical_pathname = canonical_storage.get ();
 	}
 
-      gdb_bfd_ref_ptr temp;
+      gdb_bfd_ref_ptr new_exec_bfd;
       if (write_files && !load_via_target)
-	temp = gdb_bfd_fopen (canonical_pathname, gnutarget,
-			      FOPEN_RUB, scratch_chan);
+	new_exec_bfd = gdb_bfd_fopen (canonical_pathname, gnutarget,
+				      FOPEN_RUB, scratch_chan);
       else
-	temp = gdb_bfd_open (canonical_pathname, gnutarget, scratch_chan);
-      current_program_space->set_exec_bfd (std::move (temp));
-
-      if (!current_program_space->exec_bfd ())
+	new_exec_bfd = gdb_bfd_open (canonical_pathname, gnutarget,
+				     scratch_chan);
+      if (new_exec_bfd == nullptr)
 	error (_("\"%ps\": could not open as an executable file: %s."),
 	       styled_string (file_name_style.style (), scratch_pathname),
 	       bfd_errmsg (bfd_get_error ()));
 
-      /* gdb_realpath_keepfile resolves symlinks on the local
-	 filesystem and so cannot be used for "target:" files.  */
-      gdb_assert (current_program_space->exec_filename () == nullptr);
-      if (load_via_target)
-	current_program_space->set_exec_filename
-	  (make_unique_xstrdup
-	     (bfd_get_filename (current_program_space->exec_bfd ())));
-      else
-	current_program_space->set_exec_filename
-	  (make_unique_xstrdup (gdb_realpath_keepfile
-				  (scratch_pathname).c_str ()));
+      if (!gdb_bfd_check_format_matches (new_exec_bfd.get (), bfd_object,
+					 &matching))
+	error (_("\"%ps\": not in executable format: %s"),
+	       styled_string (file_name_style.style (), scratch_pathname),
+	       gdb_bfd_errmsg (bfd_get_error (), matching).c_str ());
 
-      if (!gdb_bfd_check_format_matches (current_program_space->exec_bfd (),
-				     bfd_object, &matching))
-	{
-	  /* Make sure to close exec_bfd, or else "run" might try to use
-	     it.  */
-	  current_program_space->exec_close ();
-	  error (_("\"%ps\": not in executable format: %s"),
-		 styled_string (file_name_style.style (), scratch_pathname),
-		 gdb_bfd_errmsg (bfd_get_error (), matching).c_str ());
-	}
+      gdb::unique_xmalloc_ptr<char> new_exec_filename;
+      if (load_via_target)
+	new_exec_filename
+	  = make_unique_xstrdup (bfd_get_filename (new_exec_bfd.get ()));
+      else
+	new_exec_filename
+	  = (make_unique_xstrdup (gdb_realpath_keepfile
+				  (scratch_pathname).c_str ()));
+      current_program_space->set_exec_bfd (std::move (new_exec_bfd),
+					   std::move (new_exec_filename));
 
       std::vector<target_section> sections
 	= build_section_table (current_program_space->exec_bfd ());
-
-      current_program_space->ebfd_mtime
-	= gdb_bfd_get_mtime (current_program_space->exec_bfd ());
 
       validate_files ();
 
@@ -509,7 +499,7 @@ exec_file_attach (const char *filename, int from_tty)
 	 list of sections.  This possibly pushes the exec_ops
 	 target.  */
       current_program_space->add_target_sections
-	(current_program_space->ebfd.get (), sections);
+	(current_program_space->exec_bfd (), sections);
     }
 
   /* Are are loading the same executable?  */
@@ -935,7 +925,7 @@ print_section_info (const std::vector<target_section> *t, bfd *abfd)
   /* FIXME: 16 is not wide enough when gdbarch_addr_bit > 64.  */
   int wid = gdbarch_addr_bit (gdbarch) <= 32 ? 8 : 16;
 
-  gdb_printf ("\t`%ps', ",
+  gdb_printf ("\t\"%ps\", ",
 	      styled_string (file_name_style.style (),
 			     bfd_get_filename (abfd)));
   gdb_stdout->wrap_here (8);
@@ -1090,7 +1080,7 @@ INIT_GDB_FILE (exec)
   c = add_cmd ("file", class_files, file_command, _("\
 Use FILE as program to be debugged.\n\
 It is read for its symbols, for getting the contents of pure memory,\n\
-and it is the program executed when you use the `run' command.\n\
+and it is the program executed when you use the \"run\" command.\n\
 If FILE cannot be found as specified, your execution directory path\n\
 ($PATH) is searched for a command of that name.\n\
 No arg means to have no executable file and no symbols."), &cmdlist);
@@ -1108,7 +1098,7 @@ Change the base address of section SECTION of the exec file to ADDR.\n\
 This can be used if the exec file does not contain section addresses,\n\
 (such as in the a.out format), or when the addresses specified in the\n\
 file itself are wrong.  Each section must be changed separately.  The\n\
-``info files'' command lists all the sections and their addresses."));
+\"info files\" command lists all the sections and their addresses."));
 
   add_setshow_boolean_cmd ("write", class_support, &write_files, _("\
 Set writing into executable and core files."), _("\

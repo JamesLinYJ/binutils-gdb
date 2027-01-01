@@ -502,7 +502,7 @@ _bfd_xcoff_canonicalize_dynamic_reloc (bfd *abfd,
 	{
 	  _bfd_error_handler
 	    /* xgettext:c-format */
-	    (_("%pB: warning: illegal symbol index %lu in relocs"),
+	    (_("%pB: warning: invalid symbol index %lu in relocs"),
 	     abfd, (unsigned long) ldrel.l_symndx);
 	  relbuf->sym_ptr_ptr = &bfd_abs_section_ptr->symbol;
 	}
@@ -1533,7 +1533,7 @@ xcoff_link_add_symbols (bfd *abfd, struct bfd_link_info *info)
 	  if (auxlin.x_sym.x_fcnary.x_fcn.x_lnnoptr != 0)
 	    {
 	      asection *enclosing;
-	      bfd_signed_vma linoff;
+	      bfd_size_type linoff;
 
 	      enclosing = xcoff_section_data (abfd, csect)->enclosing;
 	      if (enclosing == NULL)
@@ -1547,8 +1547,10 @@ xcoff_link_add_symbols (bfd *abfd, struct bfd_link_info *info)
 		}
 	      linoff = (auxlin.x_sym.x_fcnary.x_fcn.x_lnnoptr
 			- enclosing->line_filepos);
-	      /* Explicit cast to bfd_signed_vma for compiler.  */
-	      if (linoff < (bfd_signed_vma) (enclosing->lineno_count * linesz))
+	      /* A negative difference wraps to a large unsigned value,
+		 which the upper-bound check rejects.  */
+	      if (linoff < enclosing->lineno_count * linesz
+		  && linoff % linesz == 0)
 		{
 		  struct internal_lineno lin;
 		  bfd_byte *linpstart;
@@ -1583,6 +1585,15 @@ xcoff_link_add_symbols (bfd *abfd, struct bfd_link_info *info)
 			csect->line_filepos =
 			  auxlin.x_sym.x_fcnary.x_fcn.x_lnnoptr;
 		    }
+		}
+	      else
+		{
+		  _bfd_error_handler
+		    /* xgettext:c-format */
+		    (_("%pB: `%s' has invalid line number offset"),
+		     abfd, name);
+		  bfd_set_error (bfd_error_bad_value);
+		  goto error_return;
 		}
 	    }
 	}
@@ -1725,6 +1736,16 @@ xcoff_link_add_symbols (bfd *abfd, struct bfd_link_info *info)
 		  bfd_byte *erelsym;
 
 		  struct internal_syment relsym;
+
+		  if (! coff_symndx_in_range (abfd, rel->r_symndx))
+		    {
+		      _bfd_error_handler
+			/* xgettext: c-format */
+			(_("%pB: invalid symbol index %ld in relocs"),
+			 abfd, rel->r_symndx);
+		      bfd_set_error (bfd_error_bad_value);
+		      goto error_return;
+		    }
 
 		  erelsym = ((bfd_byte *) obj_coff_external_syms (abfd)
 			     + rel->r_symndx * symesz);
@@ -2391,6 +2412,8 @@ xcoff_link_add_object_symbols (bfd *abfd, struct bfd_link_info *info)
 {
   if (! _bfd_coff_get_external_symbols (abfd))
     return false;
+  if (! _bfd_coff_check_symbol_table (abfd))
+    return false;
   if (! xcoff_link_add_symbols (abfd, info))
     return false;
   if (! info->keep_memory)
@@ -2568,6 +2591,12 @@ xcoff_link_check_archive_element (bfd *abfd,
   keep_syms_p = (obj_coff_external_syms (abfd) != NULL);
   if (!_bfd_coff_get_external_symbols (abfd))
     return false;
+  if (!_bfd_coff_check_symbol_table (abfd))
+    {
+      if (!keep_syms_p)
+	_bfd_coff_free_symbols (abfd);
+      return false;
+    }
 
   oldbfd = abfd;
   if (!xcoff_link_check_ar_symbols (abfd, info, pneeded, &abfd))
@@ -2585,6 +2614,12 @@ xcoff_link_check_archive_element (bfd *abfd,
 	  keep_syms_p = (obj_coff_external_syms (abfd) != NULL);
 	  if (!_bfd_coff_get_external_symbols (abfd))
 	    return false;
+	  if (!_bfd_coff_check_symbol_table (abfd))
+	    {
+	      if (!keep_syms_p)
+		_bfd_coff_free_symbols (abfd);
+	      return false;
+	    }
 	}
       if (!xcoff_link_add_symbols (abfd, info))
 	return false;
@@ -4111,15 +4146,21 @@ bfd_xcoff_build_dynamic_sections (bfd *output_bfd,
   bfd *sub;
   asection *sec;
 
+  /* The AIX emulations allow a linker script to select a non-XCOFF
+     output format, which uses a generic hash table.  */
+  if (bfd_get_flavour (output_bfd) != bfd_target_xcoff_flavour)
+    return true;
+
   ldinfo = &(xcoff_hash_table (info)->ldinfo);
 
   if (xcoff_hash_table (info)->loader_section
       && !xcoff_build_loader_section (ldinfo))
     return false;
 
-  /* Allocate space for the magic sections.  */
+  /* Allocate space for the magic sections.  They are created only
+     when an XCOFF input is added, so any of them may be NULL.  */
   sec = xcoff_hash_table (info)->linkage_section;
-  if (sec->size > 0)
+  if (sec != NULL && sec->size != 0)
     {
       sec->contents = bfd_zalloc (output_bfd, sec->size);
       if (sec->contents == NULL)
@@ -4127,7 +4168,7 @@ bfd_xcoff_build_dynamic_sections (bfd *output_bfd,
       sec->alloced = 1;
     }
   sec = xcoff_hash_table (info)->toc_section;
-  if (sec->size > 0)
+  if (sec != NULL && sec->size != 0)
     {
       sec->contents = bfd_zalloc (output_bfd, sec->size);
       if (sec->contents == NULL)
@@ -4135,7 +4176,7 @@ bfd_xcoff_build_dynamic_sections (bfd *output_bfd,
       sec->alloced = 1;
     }
   sec = xcoff_hash_table (info)->descriptor_section;
-  if (sec->size > 0)
+  if (sec != NULL && sec->size != 0)
     {
       sec->contents = bfd_zalloc (output_bfd, sec->size);
       if (sec->contents == NULL)
@@ -4166,6 +4207,8 @@ bfd_xcoff_build_dynamic_sections (bfd *output_bfd,
 	continue;
 
       if (! _bfd_coff_get_external_symbols (sub))
+	goto error_return;
+      if (! _bfd_coff_check_symbol_table (sub))
 	goto error_return;
 
       symcount = obj_raw_syment_count (sub);
@@ -4315,6 +4358,7 @@ bfd_xcoff_link_generate_rtinit (bfd *abfd,
     return false;
 
   bim->size = 0;
+  bim->capacity = 0;
   bim->buffer = 0;
 
   abfd->link.next = 0;
@@ -5235,6 +5279,8 @@ xcoff_link_input_bfd (struct xcoff_final_link_info *flinfo,
 
   if (! _bfd_coff_get_external_symbols (input_bfd))
     return false;
+  if (! _bfd_coff_check_symbol_table (input_bfd))
+    return false;
 
   /* Make one pass over the symbols and assign indices to symbols that
      we have decided to keep.  Also use create .loader symbol information
@@ -5690,7 +5736,7 @@ xcoff_link_input_bfd (struct xcoff_final_link_info *flinfo,
 		    {
 		      asection *enclosing;
 		      unsigned int enc_count;
-		      bfd_signed_vma linoff;
+		      bfd_size_type linoff;
 		      struct internal_lineno lin;
 		      bfd_byte *linp;
 		      bfd_byte *linpend;
@@ -5703,10 +5749,10 @@ xcoff_link_input_bfd (struct xcoff_final_link_info *flinfo,
 		      o = *csectpp;
 		      enclosing = xcoff_section_data (abfd, o)->enclosing;
 		      enc_count = xcoff_section_data (abfd, o)->lineno_count;
+		      amt = linesz * enc_count;
 		      if (oline != enclosing)
 			{
 			  pos = enclosing->line_filepos;
-			  amt = linesz * enc_count;
 			  if (bfd_seek (input_bfd, pos, SEEK_SET) != 0
 			      || (bfd_read (flinfo->linenos, amt, input_bfd)
 				  != amt))
@@ -5714,10 +5760,22 @@ xcoff_link_input_bfd (struct xcoff_final_link_info *flinfo,
 			  oline = enclosing;
 			}
 
-		      /* Copy across the first entry, adjusting its
-			 symbol index.  */
+		      /* Copy across the first record, adjusting its
+			 symbol index.  Check that the first record lies
+			 within the table.  Check that all *lineno_counts
+			 records lie within the table.  */
 		      linoff = (aux.x_sym.x_fcnary.x_fcn.x_lnnoptr
 				- enclosing->line_filepos);
+		      if (linoff >= amt
+			  || linoff % linesz != 0
+			  || *lineno_counts > (amt - linoff) / linesz)
+			{
+			  _bfd_error_handler
+			    /* xgettext:c-format */
+			    (_("%pB: invalid line number offset"), input_bfd);
+			  bfd_set_error (bfd_error_bad_value);
+			  return false;
+			}
 		      linp = flinfo->linenos + linoff;
 		      bfd_coff_swap_lineno_in (input_bfd, linp, &lin);
 		      lin.l_addr.l_symndx = *indexp;

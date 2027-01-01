@@ -177,6 +177,10 @@ loongarch_elf_new_section_hook (bfd *abfd, asection *sec)
 #define loongarch_elf_hash_table(p)					\
     ((struct loongarch_elf_link_hash_table *) ((p)->hash))		\
 
+/* True if the STT_SECTION symbol of this section is referenced
+   by a relocation with a nonzero addend.  */
+#define loongarch_sec_sym_has_reloc_ref(sec) ((sec)->sec_flg1)
+
 /* During linker relaxation, indicates whether the section has already
    undergone alignment processing and no more byte deletion is permitted.  */
 #define loongarch_sec_closed_for_deletion(sec) ((sec)->sec_flg0)
@@ -1049,7 +1053,7 @@ bad_static_reloc (struct bfd_link_info *info,
 		  bfd *abfd, const Elf_Internal_Rela *rel,
 		  asection *sec, unsigned r_type,
 		  struct elf_link_hash_entry *h,
-		  Elf_Internal_Sym *isym)
+		  const Elf_Internal_Sym *isym)
 {
   reloc_howto_type * r = loongarch_elf_rtype_to_howto (abfd, r_type);
   const char *object;
@@ -1089,12 +1093,12 @@ bad_static_reloc (struct bfd_link_info *info,
       pic_opt = bad_extern_access ? "-mno-direct-extern-access" : "-fPIE";
     }
 
-  (*_bfd_error_handler)
-   (_("%pB:(%pA+%#lx): relocation %s against `%s` can not be used when making "
-      "%s; recompile with %s%s"),
-    abfd, sec, (long) rel->r_offset, r ? r->name : _("<unknown>"), name,
-    object, pic_opt,
-    bad_extern_access ? _(" and check the symbol visibility") : "");
+  _bfd_error_handler
+    (_("%pB:(%pA+%#" PRIx64 "): relocation %s against `%s`"
+       " can not be used when making %s; recompile with %s%s"),
+     abfd, sec, (uint64_t) rel->r_offset, r ? r->name : _("<unknown>"), name,
+     object, pic_opt,
+     bad_extern_access ? _(" and check the symbol visibility") : "");
   bfd_set_error (bfd_error_bad_value);
   return false;
 }
@@ -1145,17 +1149,11 @@ loongarch_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
       unsigned int r_type;
       unsigned int r_symndx;
       struct elf_link_hash_entry *h;
+      const Elf_Internal_Sym *isym = NULL;
       bool is_abs_symbol = false;
-      Elf_Internal_Sym *isym = NULL;
 
       r_symndx = ELFNN_R_SYM (rel->r_info);
       r_type = ELFNN_R_TYPE (rel->r_info);
-
-      if (r_symndx >= NUM_SHDR_ENTRIES (symtab_hdr))
-	{
-	  _bfd_error_handler (_("%pB: bad symbol index: %d"), abfd, r_symndx);
-	  return false;
-	}
 
       if (r_symndx < symtab_hdr->sh_info)
 	{
@@ -1184,6 +1182,19 @@ loongarch_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 		 || h->root.type == bfd_link_hash_warning)
 	    h = (struct elf_link_hash_entry *) h->root.u.i.link;
 	  is_abs_symbol = bfd_is_abs_symbol (&h->root);
+	}
+
+      if (r_symndx < symtab_hdr->sh_info
+	  && rel->r_addend != 0
+	  && r_type != R_LARCH_ALIGN
+	  && ELF_ST_TYPE (isym->st_info) == STT_SECTION
+	  && isym->st_shndx < elf_numsections (abfd)
+	  && elf_elfsections (abfd)[isym->st_shndx] != NULL)
+	{
+	  asection *sym_sec
+	      = elf_elfsections (abfd)[isym->st_shndx]->bfd_section;
+	  if (sym_sec != NULL)
+	    loongarch_sec_sym_has_reloc_ref (sym_sec) = true;
 	}
 
       /* It is referenced by a non-shared object.  */
@@ -1260,6 +1271,8 @@ loongarch_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 	case R_LARCH_TLS_GD_PC_HI20:
 	case R_LARCH_TLS_GD_PCADD_HI20:
 	case R_LARCH_TLS_GD_HI20:
+	case R_LARCH_TLS_LD_PCREL20_S2:
+	case R_LARCH_TLS_GD_PCREL20_S2:
 	case R_LARCH_SOP_PUSH_TLS_GD:
 	  if (!loongarch_elf_record_tls_and_got_reference (abfd, info, h,
 							   r_symndx,
@@ -1299,6 +1312,7 @@ loongarch_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 	case R_LARCH_TLS_DESC_PC_HI20:
 	case R_LARCH_TLS_DESC_PCADD_HI20:
 	case R_LARCH_TLS_DESC_HI20:
+	case R_LARCH_TLS_DESC_PCREL20_S2:
 	  if (!loongarch_elf_record_tls_and_got_reference (abfd, info, h,
 							   r_symndx,
 							   GOT_TLS_GDESC,
@@ -1535,10 +1549,7 @@ loongarch_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
 	    head = &h->dyn_relocs;
 	  else
 	    {
-	      /* Track dynamic relocs needed for local syms too.
-		 We really need local syms available to do this
-		 easily.  Oh well.  */
-
+	      /* Track dynamic relocs needed for local syms too.  */
 	      asection *s;
 	      void *vpp;
 
@@ -2288,7 +2299,7 @@ record_relr_dyn_got_relocs (struct elf_link_hash_entry *h, void *inf)
     return true;
   if (h->type == STT_GNU_IFUNC && h->def_regular)
     return true;
-  if (h->got.refcount <= 0)
+  if (h->got.offset == (bfd_vma) -1)
     return true;
   if (loongarch_elf_hash_entry (h)->tls_type
       & (GOT_TLS_GD | GOT_TLS_IE | GOT_TLS_GDESC))
@@ -3123,9 +3134,16 @@ perform_relocation (const Elf_Internal_Rela *rel, asection *input_section,
     case R_LARCH_ADD_ULEB128:
     case R_LARCH_SUB_ULEB128:
       {
-	/* Before write uleb128, first read it to get its length.  */
+	/* Before write uleb128, first read it to get its length.  With
+	   --gc-sections, .eh_frame optimization can discard FDEs for
+	   removed functions and duplicate CIEs, making the section size
+	   smaller than rawsize.  The contents buffer still holds the
+	   original input section, so use rawsize to read the complete
+	   ULEB128 field.  */
 	bfd_byte *p = contents + rel->r_offset;
-	bfd_byte *end = contents + input_section->size;
+	bfd_byte *end
+	  = contents + bfd_get_section_limit_octets (input_bfd,
+						      input_section);
 	_bfd_safe_read_leb128 (input_bfd, &p, false, end);
 	size_t len = p - (contents + rel->r_offset);
 	loongarch_write_unsigned_leb128 (contents + rel->r_offset, len, value);
@@ -3254,7 +3272,7 @@ static struct
   bfd_vma r_offset;
   int r_type;
   bfd_vma relocation;
-  Elf_Internal_Sym *sym;
+  const Elf_Internal_Sym *sym;
   struct elf_link_hash_entry *h;
   bfd_vma addend;
   int64_t top_then;
@@ -3264,7 +3282,7 @@ static size_t larch_reloc_queue_tail = 0;
 
 static const char *
 loongarch_sym_name (bfd *input_bfd, struct elf_link_hash_entry *h,
-		    Elf_Internal_Sym *sym)
+		    const Elf_Internal_Sym *sym)
 {
   const char *ret = NULL;
   if (sym)
@@ -3281,7 +3299,7 @@ loongarch_sym_name (bfd *input_bfd, struct elf_link_hash_entry *h,
 
 static void
 loongarch_record_one_reloc (bfd *abfd, asection *section, int r_type,
-			    bfd_vma r_offset, Elf_Internal_Sym *sym,
+			    bfd_vma r_offset, const Elf_Internal_Sym *sym,
 			    struct elf_link_hash_entry *h, bfd_vma addend)
 {
   if ((larch_reloc_queue_head == 0
@@ -3335,11 +3353,15 @@ loongarch_dump_reloc_record (void (*p) (const char *fmt, ...))
 	 loongarch_sym_name (larch_reloc_queue[i].bfd, larch_reloc_queue[i].h,
 			     larch_reloc_queue[i].sym));
 
-      long addend = larch_reloc_queue[i].addend;
+      bfd_signed_vma addend = larch_reloc_queue[i].addend;
       if (addend < 0)
-	p (" - %ld", -addend);
+	{
+	  bfd_vma addend_u = (bfd_vma) 0 - (bfd_vma) addend;
+	  p (" - %" PRIu64, (uint64_t) addend_u);
+	}
       else if (0 < addend)
-	p (" + %ld(0x%v)", addend, larch_reloc_queue[i].addend);
+	p (" + %" PRId64 "(0x%v)", (int64_t) addend,
+	   larch_reloc_queue[i].addend);
 
       p ("\n");
       i = (i + 1) % LARCH_RECENT_RELOC_QUEUE_LENGTH;
@@ -3523,6 +3545,129 @@ ifunc_got_off (struct elf_link_hash_table *htab,
 	 - sec_addr (htab->sgot);
 }
 
+/* Compute the NOP bytes described by an R_LARCH_ALIGN addend and check
+   that they are contained in SEC.  If the relocation has no symbol, the
+   addend is the number of NOP bytes.  Otherwise, the low eight bits are
+   the alignment exponent and the upper bits encode the maximum skip; the
+   NOP count is (1 << exponent) - 4.  Store the NOP count in RELOC_SIZE.  */
+
+static bool
+loongarch_align_range_ok (asection *sec, const Elf_Internal_Rela *rel,
+				bfd_vma *reloc_size)
+{
+  bfd_vma nop_bytes;
+
+  if (ELFNN_R_SYM (rel->r_info) == 0)
+    nop_bytes = rel->r_addend;
+  else
+    nop_bytes = LARCH_ALIGNMENT_ADDEND (rel->r_addend) - 4;
+
+  *reloc_size = nop_bytes;
+  return (rel->r_offset <= sec->size
+	  && nop_bytes <= sec->size - rel->r_offset);
+}
+
+/* Check whether the relocation field is contained in the section.  */
+
+static bool
+loongarch_check_reloc_range (bfd *abfd, asection *sec,
+			     const Elf_Internal_Rela *rel,
+			     reloc_howto_type *howto,
+			     bfd_byte *contents)
+{
+  unsigned int r_type = ELFNN_R_TYPE (rel->r_info);
+  bfd_vma reloc_size = bfd_get_reloc_size (howto);
+  bool in_range = true;
+  bfd_size_type limit = sec->size;
+
+  if (r_type == R_LARCH_NONE || r_type == R_LARCH_RELAX)
+    return true;
+  else if (r_type == R_LARCH_ALIGN)
+    {
+      unsigned int align_power = rel->r_addend & 0xff;
+
+      /* Symbolic R_LARCH_ALIGN addends may only describe alignments that
+	 avoid underflowing the NOP count and are representable in a
+	 bfd_vma.  */
+      if (ELFNN_R_SYM (rel->r_info) != 0
+	  && (align_power < 2
+	      || align_power >= sizeof (bfd_vma) * 8))
+	{
+	  /* xgettext:c-format.  */
+	  _bfd_error_handler
+	    (_("%pB: R_LARCH_ALIGN addend %#" PRIx64
+	       " has invalid alignment exponent %u"),
+	     abfd, (uint64_t) rel->r_addend, align_power);
+	  bfd_set_error (bfd_error_bad_value);
+	  return false;
+	}
+
+      if (!loongarch_align_range_ok (sec, rel, &reloc_size))
+	in_range = false;
+    }
+  else if (r_type == R_LARCH_ADD_ULEB128 || r_type == R_LARCH_SUB_ULEB128)
+    {
+      bfd_byte *start;
+      bfd_byte *p;
+      bfd_byte *end;
+
+      /* With --gc-sections, .eh_frame optimization can discard FDEs for
+	 removed functions and duplicate CIEs, making the section size
+	 smaller than rawsize.  The contents buffer still holds the
+	 original input section, so use rawsize to read the complete
+	 ULEB128 field.  */
+      limit = bfd_get_section_limit_octets (abfd, sec);
+      in_range = bfd_reloc_offset_in_range (howto, abfd, sec, rel->r_offset);
+      if (in_range)
+	{
+	  start = contents + rel->r_offset;
+	  p = start;
+	  end = contents + limit;
+
+	  /* Read until the terminator or the section end.  If the last byte
+	     still has the continuation bit set, at least one more byte is
+	     needed, so p - start + 1 is the minimum encoded size.  */
+	  _bfd_safe_read_leb128 (abfd, &p, false, end);
+
+	  /* The read consumed no bytes, so there is no ULEB128 byte at
+	     the relocation offset and p[-1] must not be accessed.  */
+	  if (p == start)
+	    in_range = false;
+	  else if ((p[-1] & 0x80) != 0)
+	    {
+	      reloc_size = p - start + 1;
+	      in_range = false;
+	    }
+	}
+    }
+  /* R_LARCH_RELATIVE, R_LARCH_JUMP_SLOT and R_LARCH_IRELATIVE are
+     4 bytes on LoongArch32 and 8 bytes on LoongArch64.  Their howto
+     size is zero because it cannot describe both.  */
+  else if (r_type == R_LARCH_RELATIVE
+	   || r_type == R_LARCH_JUMP_SLOT
+	   || r_type == R_LARCH_IRELATIVE)
+    {
+      reloc_size = (elf_elfheader (abfd)->e_ident[EI_CLASS] == ELFCLASS32
+		    ? 4 : 8);
+      in_range = (rel->r_offset <= sec->size
+		  && reloc_size <= sec->size - rel->r_offset);
+    }
+  else
+    in_range = bfd_reloc_offset_in_range (howto, abfd, sec, rel->r_offset);
+
+  if (in_range)
+    return true;
+
+  /* xgettext:c-format.  */
+  _bfd_error_handler
+    (_("%pB: bad reloc offset (%#" PRIx64 " + %#" PRIx64
+       " > %#" PRIx64 ") for %s in section `%pA'"),
+     abfd, (uint64_t) rel->r_offset, (uint64_t) reloc_size,
+     (uint64_t) limit, howto->name, sec);
+  bfd_set_error (bfd_error_bad_value);
+  return false;
+}
+
 static int
 loongarch_elf_relocate_section (struct bfd_link_info *info,
 				bfd *input_bfd, asection *input_section,
@@ -3544,6 +3689,12 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
   asection *got = htab->elf.sgot;
   uint32_t insn;
 
+  if (!is_loongarch_elf (input_bfd))
+    {
+      bfd_set_error (bfd_error_wrong_format);
+      return false;
+    }
+
   loongarch_pcrel_relocs pcrel_relocs;
   if (!loongarch_init_pcrel_relocs (&pcrel_relocs))
     return false;
@@ -3556,7 +3707,7 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
       bfd_vma pc = sec_addr (input_section) + rel->r_offset;
       reloc_howto_type *howto = NULL;
       asection *sec = NULL;
-      Elf_Internal_Sym *sym = NULL;
+      const Elf_Internal_Sym *sym = NULL;
       struct elf_link_hash_entry *h = NULL;
       const char *name;
       bfd_reloc_status_type r = bfd_reloc_ok;
@@ -3566,13 +3717,25 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
       bfd_vma relocation, off, ie_off, desc_off;
       int i, j;
       bool resolve_pcrel_undef_weak = false;
+      bool ignored = false;
 
       /* When an unrecognized relocation is encountered, which usually
 	 occurs when using a newer assembler but an older linker, an error
 	 should be reported instead of continuing to the next relocation.  */
       howto = loongarch_elf_rtype_to_howto (input_bfd, r_type);
       if (howto == NULL)
-	return _bfd_unrecognized_reloc (input_bfd, input_section, r_type);
+	{
+	  _bfd_unrecognized_reloc (input_bfd, input_section, r_type);
+	  fatal = true;
+	  break;
+	}
+
+      if (!loongarch_check_reloc_range (input_bfd, input_section, rel,
+					howto, contents))
+	{
+	  fatal = true;
+	  break;
+	}
 
       if (r_type == R_LARCH_GNU_VTINHERIT || r_type == R_LARCH_GNU_VTENTRY)
 	continue;
@@ -3594,11 +3757,20 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
 	      h = elfNN_loongarch_get_local_sym_hash (htab, input_bfd, rel,
 						      false);
 	      if (h == NULL)
-		abort ();
-
-	      /* Set STT_GNU_IFUNC symbol value.  */
-	      h->root.u.def.value = sym->st_value;
-	      h->root.u.def.section = sec;
+		{
+		  /* Only a non-alloc section, which the relocation scan
+		     skips, refers to the symbol.  Relocate it as against
+		     STT_FUNC, as for a global STT_GNU_IFUNC symbol
+		     without a PLT entry.  */
+		  if ((input_section->flags & SEC_ALLOC) != 0)
+		    abort ();
+		}
+	      else
+		{
+		  /* Set STT_GNU_IFUNC symbol value.  */
+		  h->root.u.def.value = sym->st_value;
+		  h->root.u.def.section = sec;
+		}
 	    }
 	  defined_local = true;
 	  resolved_local = true;
@@ -3613,7 +3785,7 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
 	}
       else
 	{
-	  bool warned, ignored;
+	  bool warned;
 
 	  RELOC_FOR_GLOBAL_SYMBOL (info, input_bfd, input_section, rel,
 				   r_symndx, symtab_hdr, sym_hashes,
@@ -3833,9 +4005,15 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
 	case R_LARCH_ADD_ULEB128:
 	case R_LARCH_SUB_ULEB128:
 	  {
-	    /* Get the value and length of the uleb128 data.  */
+	    /* With --gc-sections, .eh_frame optimization can discard FDEs
+	       for removed functions and duplicate CIEs, making the section
+	       size smaller than rawsize.  The contents buffer still holds
+	       the original input section, so use rawsize to read the
+	       complete ULEB128 field.  */
 	    bfd_byte *p = contents + rel->r_offset;
-	    bfd_byte *end = contents + input_section->size;
+	    bfd_byte *end
+	      = contents + bfd_get_section_limit_octets (input_bfd,
+							  input_section);
 	    bfd_vma old_value = _bfd_safe_read_leb128 (input_bfd, &p,
 						       false, end);
 	    size_t len = p - (contents + rel->r_offset);
@@ -3845,8 +4023,8 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
 	    else if (R_LARCH_SUB_ULEB128 == ELFNN_R_TYPE (rel->r_info))
 	      relocation = old_value - relocation - rel->r_addend;
 
-	    bfd_vma mask = (1 << (7 * len)) - 1;
-	    relocation &= mask;
+	    if (len != 0 && 7 * len < sizeof (bfd_vma) * 8)
+	      relocation &= (((bfd_vma) 1 << (7 * len)) - 1);
 	    break;
 	  }
 
@@ -4291,7 +4469,8 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
 	  bool via_plt =
 	    plt != NULL && h != NULL && h->plt.offset != (bfd_vma) - 1;
 
-	  if (is_undefweak)
+	  bool ignored_undef = (ignored && !via_plt);
+	  if (is_undefweak || ignored_undef)
 	    {
 	      relocation = 0;
 
@@ -4330,6 +4509,12 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
 		}
 	    }
 
+	  /* B16 and B21 cannot be rewritten as an unconditional jump
+	     without changing their semantics.  Apply a zero displacement,
+	     matching the existing undefined weak symbol behavior.  */
+	  if (ignored_undef && !via_plt)
+	    break;
+
 	  if (resolved_local)
 	    {
 	      relocation -= pc;
@@ -4337,18 +4522,23 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
 	    }
 	  else if (resolved_dynly)
 	    {
-	      BFD_ASSERT (h
-			  && (h->plt.offset != MINUS_ONE
-			      || ELF_ST_VISIBILITY (h->other) != STV_DEFAULT)
-			  && rel->r_addend == 0);
+	      BFD_ASSERT (rel->r_addend == 0);
 	      if (h && h->plt.offset == MINUS_ONE
 		  && ELF_ST_VISIBILITY (h->other) != STV_DEFAULT)
 		{
 		  relocation -= pc;
 		  relocation += rel->r_addend;
 		}
-	      else
+	      else if (via_plt)
 		relocation = sec_addr (plt) + h->plt.offset - pc;
+	      else
+		{
+		  fatal = loongarch_reloc_is_fatal
+		    (info, input_bfd, input_section, rel, howto,
+		     bfd_reloc_notsupported, is_undefweak, name,
+		     _("cannot resolve a dynamic branch without a PLT entry"));
+		  break;
+		}
 	    }
 
 	  break;
@@ -4987,10 +5177,12 @@ loongarch_elf_relocate_section (struct bfd_link_info *info,
 	}
 
       fatal = true;
+      break;
     }
 
-  bool ret = loongarch_resolve_pcrel_lo_relocs (&pcrel_relocs);
-  fatal = !ret;
+  if (!fatal)
+    loongarch_resolve_pcrel_lo_relocs (&pcrel_relocs);
+
   loongarch_free_pcrel_reloc (&pcrel_relocs);
 
   return !fatal;
@@ -5219,7 +5411,61 @@ loongarch_relax_resize_symbol (bfd_size_type *size, bfd_vma orig_value,
     }
 }
 
-static void
+/* Adjust relocations that refer to STT_SECTION symbol.  The section symbol
+   value is zero, so the offset into SEC is stored in the addend.  */
+static bool
+loongarch_relax_adjust_reloc_addends (bfd *abfd, asection *sec,
+				      struct bfd_link_info *link_info)
+{
+  asection *relsec;
+  Elf_Internal_Shdr *symtab_hdr = &elf_symtab_hdr (abfd);
+  Elf_Internal_Sym *local_syms = (Elf_Internal_Sym *) symtab_hdr->contents;
+  unsigned int sec_shndx = _bfd_elf_section_from_bfd_section (abfd, sec);
+
+  for (relsec = abfd->sections; relsec != NULL; relsec = relsec->next)
+    {
+      Elf_Internal_Rela *relocs;
+      unsigned int i;
+
+      if (relsec->reloc_count == 0)
+	continue;
+
+      relocs = elf_section_data (relsec)->relocs;
+      if (relocs == NULL)
+	{
+	  /* Keep addend updates for later relaxation passes.  */
+	  relocs = _bfd_elf_link_read_relocs (abfd, relsec, NULL, NULL,
+					      true);
+	  if (relocs == NULL)
+	    return false;
+	}
+
+      for (i = 0; i < relsec->reloc_count; i++)
+	{
+	  Elf_Internal_Rela *rel = relocs + i;
+	  if (rel->r_addend == 0)
+	    continue;
+
+	  unsigned int r_symndx = ELFNN_R_SYM (rel->r_info);
+	  unsigned int r_type = ELFNN_R_TYPE (rel->r_info);
+
+	  /* R_LARCH_ALIGN stores alignment information in r_addend.  */
+	  if (r_symndx >= symtab_hdr->sh_info
+	      || r_type == R_LARCH_ALIGN)
+	    continue;
+
+	  Elf_Internal_Sym *sym = local_syms + r_symndx;
+	  if (ELF_ST_TYPE (sym->st_info) == STT_SECTION
+	      && sym->st_shndx == sec_shndx)
+	    rel->r_addend = loongarch_calc_relaxed_addr (link_info,
+							 rel->r_addend);
+	}
+    }
+
+  return true;
+}
+
+static bool
 loongarch_relax_perform_deletes (bfd *abfd, asection *sec,
 				 struct bfd_link_info *link_info)
 {
@@ -5245,7 +5491,7 @@ loongarch_relax_perform_deletes (bfd *abfd, asection *sec,
 
   if (node1 == NULL)
     /* No pending delete ops, nothing to do.  */
-    return;
+    return true;
 
   /* Actually delete the bytes.  For each delete op the pointer arithmetics
      look like this:
@@ -5293,9 +5539,11 @@ loongarch_relax_perform_deletes (bfd *abfd, asection *sec,
 	sec->size -= op1->cumulative_offset;
     }
 
-  /* Adjust the location of all of the relocs.  Note that we need not
-     adjust the addends, since all PC-relative references must be against
-     symbols, which we will adjust below.  */
+  if (loongarch_sec_sym_has_reloc_ref (sec))
+      if (! loongarch_relax_adjust_reloc_addends (abfd, sec, link_info))
+	return false;
+
+  /* Adjust the location of all of the relocs.  */
   for (i = 0; i < sec->reloc_count; i++)
     if (data->relocs[i].r_offset < toaddr)
       data->relocs[i].r_offset = loongarch_calc_relaxed_addr (
@@ -5374,6 +5622,8 @@ loongarch_relax_perform_deletes (bfd *abfd, asection *sec,
 	    loongarch_relax_resize_symbol (&sym_hash->size, orig_value, pdops);
 	}
     }
+
+  return true;
 }
 
 /* Start perform TLS type transition.
@@ -5880,7 +6130,7 @@ loongarch_relax_align (bfd *abfd, asection *sec, asection *sym_sec,
   int sym_index = ELFNN_R_SYM (rel->r_info);
   if (sym_index > 0)
     {
-      alignment = 1 << (rel->r_addend & 0xff);
+      alignment = LARCH_ALIGNMENT_ADDEND (rel->r_addend);
       max = rel->r_addend >> 8;
     }
   else
@@ -6121,6 +6371,7 @@ loongarch_elf_relax_section (bfd *abfd, asection *sec,
   sec->output_offset = align_power (sec->output_section->size,
 				    sec->alignment_power);
 
+  bool ok = true;
   for (unsigned int i = 0; i < sec->reloc_count; i++)
     {
       char symtype;
@@ -6131,6 +6382,18 @@ loongarch_elf_relax_section (bfd *abfd, asection *sec,
       struct elf_link_hash_entry *h = NULL;
       unsigned long r_type = ELFNN_R_TYPE (rel->r_info);
       unsigned long r_symndx = ELFNN_R_SYM (rel->r_info);
+      reloc_howto_type *howto
+	= loongarch_elf_rtype_to_howto (abfd, r_type);
+
+      /* Check the relocation range before relaxation handlers read or
+	 modify the field.  */
+      if (howto != NULL
+	  && !loongarch_check_reloc_range (abfd, sec, rel, howto,
+					   data->this_hdr.contents))
+	{
+	  ok = false;
+	  break;
+	}
 
       if (r_symndx >= symtab_hdr->sh_info)
 	{
@@ -6358,7 +6621,7 @@ loongarch_elf_relax_section (bfd *abfd, asection *sec,
 	 If r_symndx > 0, alignment-4 is 2^(r_addend & 0xff)-4.  */
       else if (r_type == R_LARCH_ALIGN)
 	if (r_symndx > 0)
-	  symval += ((1 << (rel->r_addend & 0xff)) - 4);
+	  symval += LARCH_ALIGNMENT_ADDEND (rel->r_addend) - 4;
 	else
 	  symval += rel->r_addend;
       else
@@ -6382,12 +6645,13 @@ loongarch_elf_relax_section (bfd *abfd, asection *sec,
 
   if (pdops)
     {
-      loongarch_relax_perform_deletes (abfd, sec, info);
+      if (ok)
+	ok = loongarch_relax_perform_deletes (abfd, sec, info);
       htab->pending_delete_ops = NULL;
       splay_tree_delete (pdops);
     }
 
-  return true;
+  return ok;
 }
 
 /* Finish up dynamic symbol handling.  We set the contents of various
@@ -7154,6 +7418,19 @@ elfNN_loongarch_size_aligns (bfd *output_bfd,
   return true;
 }
 
+/* Do not choose assembler-generated local labels as a function name.  */
+
+static bfd_size_type
+loongarch_maybe_function_sym (const asymbol *sym, asection *sec,
+			      bfd_vma *code_off)
+{
+  if ((sym->flags & BSF_LOCAL) != 0
+      && _bfd_elf_is_local_label_name (sec->owner, sym->name))
+    return 0;
+
+  return _bfd_elf_maybe_function_sym (sym, sec, code_off);
+}
+
 #define TARGET_LITTLE_SYM loongarch_elfNN_vec
 #define TARGET_LITTLE_NAME "elfNN-loongarch"
 #define ELF_ARCH bfd_arch_loongarch
@@ -7186,6 +7463,7 @@ elfNN_loongarch_size_aligns (bfd *output_bfd,
   elf_loongarch_output_arch_local_syms
 #define elf_backend_finish_dynamic_sections				   \
   loongarch_elf_finish_dynamic_sections
+#define elf_backend_maybe_function_sym loongarch_maybe_function_sym
 #define elf_backend_object_p loongarch_elf_object_p
 #define elf_backend_gc_mark_hook loongarch_elf_gc_mark_hook
 #define elf_backend_plt_sym_val loongarch_elf_plt_sym_val

@@ -168,7 +168,7 @@ elf${ELFSIZE}_loongarch_add_align_section (const char *align_sec_name,
   if (add_child.head == NULL)
     goto err_ret;
 
-  align_sec->size = (1 << input_section->alignment_power) - 4;
+  align_sec->size = LARCH_ALIGNMENT (input_section->alignment_power) - 4;
   align_sec->contents = bfd_alloc (stub_file->the_bfd, align_sec->size);
   if (align_sec->contents == NULL && align_sec->size != 0)
     goto err_ret;
@@ -194,17 +194,11 @@ static void
 gld${EMULATION_NAME}_after_allocation (void)
 {
   int need_layout = 0;
-
-  /* Don't attempt to discard unused .eh_frame sections until the final link,
-     as we can't reliably tell if they're used until after relaxation.  */
-  if (!bfd_link_relocatable (&link_info))
+  need_layout = bfd_elf_discard_info (&link_info);
+  if (need_layout < 0)
     {
-      need_layout = bfd_elf_discard_info (&link_info);
-      if (need_layout < 0)
-	{
-	  einfo (_("%X%P: .eh_frame/.stab edit: %E\n"));
-	  return;
-	}
+      einfo (_("%X%P: .eh_frame/.stab edit: %E\n"));
+      return;
     }
 
   /* If generating a relocatable output file, we have to add align

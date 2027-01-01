@@ -81,14 +81,18 @@ gdbpy_bytes_as_string (gdbpy_borrowed_ref<> ref)
   return result;
 }
 
-/* Wrapper for PyBytes_AsStringAndSize.  */
+/* Wrapper for PyBytes_AsStringAndSize.  Note that, unlike the
+   underlying Python function, this attempts to be const-correct --
+   the caller should not write to the returned buffer.  */
 static inline void
 gdbpy_bytes_as_string_and_size (gdbpy_borrowed_ref<> ref,
-				char **buffer,
+				const char **buffer,
 				Py_ssize_t *length)
 {
-  if (PyBytes_AsStringAndSize (ref, buffer, length) == -1)
+  char *temp;
+  if (PyBytes_AsStringAndSize (ref, &temp, length) == -1)
     throw gdb_python_exception ();
+  *buffer = temp;
 }
 
 /* Wrapper for PyBytes_FromString.  */
@@ -103,13 +107,14 @@ gdbpy_bytes_from_string (const char *str)
 }
 
 /* Wrapper for PyBytes_FromStringAndSize.  */
-static inline gdbpy_ref<>
-gdbpy_bytes_from_string_and_size (const char *str, Py_ssize_t len)
+template<typename T>
+gdbpy_ref<>
+gdbpy_bytes_from_string_and_size (gdb::span<T> data)
 {
   /* Python allows STR==nullptr but it leaves the object
      uninitialized, and I think we should avoid this in gdb.  */
-  gdb_assert (str != nullptr);
-  gdbpy_ref<> result (PyBytes_FromStringAndSize (str, len));
+  gdb_assert (data.data () != nullptr);
+  gdbpy_ref<> result (PyBytes_FromStringAndSize (data.data (), data.size ()));
   if (result == nullptr)
     throw gdb_python_exception ();
   return result;
@@ -212,6 +217,16 @@ gdbpy_ref<>
 gdbpy_unicode_from_format (const char *fmt, Arg... args)
 {
   gdbpy_ref<> result (PyUnicode_FromFormat (fmt, args...));
+  if (result == nullptr)
+    throw gdb_python_exception ();
+  return result;
+}
+
+/* Wrapper for PyUnicode_AsASCIIString.  */
+static inline gdbpy_ref<>
+gdbpy_unicode_as_ascii_string (gdbpy_borrowed_ref<> arg)
+{
+  gdbpy_ref<> result (PyUnicode_AsASCIIString (arg));
   if (result == nullptr)
     throw gdb_python_exception ();
   return result;
@@ -353,6 +368,57 @@ static inline gdbpy_ref<>
 gdbpy_sequence_concat (gdbpy_borrowed_ref<> first, gdbpy_borrowed_ref<> second)
 {
   gdbpy_ref<> result (PySequence_Concat (first, second));
+  if (result == nullptr)
+    throw gdb_python_exception ();
+  return result;
+}
+
+/* A wrapper for get_addr_from_python that returns the address or
+   throws an exception.  */
+static inline CORE_ADDR
+gdbpy_get_address (gdbpy_borrowed_ref<> obj)
+{
+  CORE_ADDR result;
+  if (get_addr_from_python (obj, &result) < 0)
+    throw gdb_python_exception ();
+  return result;
+}
+
+/* Wrapper for PyObject_IsTrue.  */
+static inline bool
+gdbpy_object_is_true (gdbpy_borrowed_ref<> val)
+{
+  int cmp = PyObject_IsTrue (val);
+  if (cmp < 0)
+    throw gdb_python_exception ();
+  return cmp;
+}
+
+/* A wrapper for gdb_py_object_from_longest that throws on error.  */
+static inline gdbpy_ref<>
+gdbpy_safe_from_longest (LONGEST l)
+{
+  gdbpy_ref<> result = gdb_py_object_from_longest (l);
+  if (result == nullptr)
+    throw gdb_python_exception ();
+  return result;
+}
+
+/* A wrapper for gdb_py_object_from_ulongest that throws on error.  */
+static inline gdbpy_ref<>
+gdbpy_safe_from_ulongest (ULONGEST l)
+{
+  gdbpy_ref<> result = gdb_py_object_from_ulongest (l);
+  if (result == nullptr)
+    throw gdb_python_exception ();
+  return result;
+}
+
+/* A wrapper for gdb_py_invalid_object_repr that throws on error.  */
+static inline gdbpy_ref<>
+gdbpy_safe_invalid_object_repr (gdbpy_borrowed_ref<> self)
+{
+  gdbpy_ref<> result (gdb_py_invalid_object_repr (self));
   if (result == nullptr)
     throw gdb_python_exception ();
   return result;

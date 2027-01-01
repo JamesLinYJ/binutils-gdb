@@ -774,7 +774,7 @@ struct thread_info *find_thread_global_id (int global_id);
 
 /* Find thread by thread library specific handle in inferior INF.  */
 struct thread_info *find_thread_by_handle
-  (gdb::array_view<const gdb_byte> handle, struct inferior *inf);
+  (gdb::span<const gdb_byte> handle, struct inferior *inf);
 
 /* Finds the first thread of the specified inferior.  */
 extern struct thread_info *first_thread_of_inferior (inferior *inf);
@@ -961,6 +961,10 @@ private:
      language auto".  */
   scoped_restore_current_language m_lang;
 };
+
+/* Return true if there is a current thread.  */
+
+bool has_current_thread ();
 
 /* Returns a pointer into the thread_info corresponding to
    INFERIOR_PTID.  INFERIOR_PTID *must* be in the thread list.  */

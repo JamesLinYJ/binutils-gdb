@@ -1374,7 +1374,7 @@ mmix_elf_relocate_section (struct bfd_link_info *info,
     {
       reloc_howto_type *howto;
       unsigned long r_symndx;
-      Elf_Internal_Sym *sym;
+      const Elf_Internal_Sym *sym;
       asection *sec;
       struct elf_link_hash_entry *h;
       bfd_vma relocation;
@@ -2023,10 +2023,8 @@ _bfd_mmix_check_all_relocs (bfd *abfd, struct bfd_link_info *info)
 	  || bfd_is_abs_section (o->output_section))
 	continue;
 
-      internal_relocs
-	= _bfd_elf_link_read_relocs (abfd, o, NULL,
-				     (Elf_Internal_Rela *) NULL,
-				     info->keep_memory);
+      internal_relocs = _bfd_elf_link_read_relocs (abfd, o, NULL, NULL,
+						   info->keep_memory);
       if (internal_relocs == NULL)
 	return false;
 
@@ -2394,10 +2392,10 @@ _bfd_mmix_after_linker_allocation (bfd *abfd ATTRIBUTE_UNUSED,
     {
       _bfd_error_handler
 	/* xgettext:c-format */
-	(_("internal inconsistency: remaining %lu != max %lu;"
+	(_("internal inconsistency: remaining %zu != max %zu;"
 	   " please report this bug"),
-	 (unsigned long) gregdata->n_remaining_bpo_relocs_this_relaxation_round,
-	 (unsigned long) gregdata->n_bpo_relocs);
+	 gregdata->n_remaining_bpo_relocs_this_relaxation_round,
+	 gregdata->n_bpo_relocs);
       return false;
     }
 
@@ -2556,10 +2554,8 @@ mmix_elf_relax_section (bfd *abfd,
     gregdata = NULL;
 
   /* Get a copy of the native relocations.  */
-  internal_relocs
-    = _bfd_elf_link_read_relocs (abfd, sec, NULL,
-				 (Elf_Internal_Rela *) NULL,
-				 link_info->keep_memory);
+  internal_relocs = _bfd_elf_link_read_relocs (abfd, sec, NULL, NULL,
+					       link_info->keep_memory);
   if (internal_relocs == NULL)
     goto error_return;
 

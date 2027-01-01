@@ -1207,6 +1207,11 @@ static const arch_entry cpu_arch[] =
   SUBARCH (pconfig, PCONFIG, PCONFIG, false),
   SUBARCH (waitpkg, WAITPKG, WAITPKG, false),
   SUBARCH (cldemote, CLDEMOTE, CLDEMOTE, false),
+  SUBARCH (ace_v1, ACE_V1, ANY_ACE_V1, false),
+  SUBARCH (ace_v2, ACE_V2, ANY_ACE_V2, false),
+  SUBARCH (ace_op_fp16, ACE_OP_FP16, ANY_ACE_OP_FP16, false),
+  SUBARCH (ace_op_fp32, ACE_OP_FP32, ANY_ACE_OP_FP32, false),
+  SUBARCH (ace_op_fp64, ACE_OP_FP64, ANY_ACE_OP_FP64, false),
   SUBARCH (amx_int8, AMX_INT8, ANY_AMX_INT8, false),
   SUBARCH (amx_bf16, AMX_BF16, ANY_AMX_BF16, false),
   SUBARCH (amx_fp16, AMX_FP16, ANY_AMX_FP16, false),
@@ -1259,6 +1264,10 @@ static const arch_entry cpu_arch[] =
   VECARCH (avx10v1aux, AVX10_1_AUX, ANY_AVX10_1_AUX, set),
   VECARCH (avx10.2, AVX10_2, ANY_AVX10_2, set),
   VECARCH (avx10v2aux, AVX10_V2_AUX, ANY_AVX10_V2_AUX, set),
+  VECARCH (avx10.3, AVX10_3, ANY_AVX10_3, set),
+  VECARCH (avx10_bmm, AVX10_BMM, ANY_AVX10_BMM, set),
+  VECARCH (avx10_vpmldsabflydq, VPMLDSABFLYDQ, ANY_VPMLDSABFLYDQ,
+	   reset),
   SUBARCH (user_msr, USER_MSR, USER_MSR, false),
   SUBARCH (apx_f, APX_F, ANY_APX_F, false),
   SUBARCH (apx_nci, APX_NCI, ANY_APX_NCI, false),
@@ -1272,6 +1281,8 @@ static const arch_entry cpu_arch[] =
   SUBARCH (padlockphe2, PADLOCKPHE2, PADLOCKPHE2, false),
   SUBARCH (padlockxmodx, PADLOCKXMODX, PADLOCKXMODX, false),
   SUBARCH (movrs, MOVRS, MOVRS, false),
+  SUBARCH (doitm, DOITM, DOITM, false),
+  SUBARCH (bhi_ctrl, BHI_CTRL, BHI_CTRL, false),
 };
 
 #undef SUBARCH
@@ -1907,6 +1918,7 @@ _is_cpu (const i386_cpu_attr *a, enum i386_cpu cpu)
     case CpuAPX_F:    return a->bitfield.cpuapx_f;
     case CpuAVX10_2:  return a->bitfield.cpuavx10_2;
     case CpuAMX_TRANSPOSE:  return a->bitfield.cpuamx_transpose;
+    case CpuACE_V1:   return a->bitfield.cpuace_v1;
     case Cpu64:       return a->bitfield.cpu64;
     case CpuNo64:     return a->bitfield.cpuno64;
     default:
@@ -2360,7 +2372,7 @@ cpu_flags_match (const insn_template *t)
 	      || any.bitfield.cpuavx512dq || any.bitfield.cpuamx_tile
 	      || any.bitfield.cpucmpccxadd || any.bitfield.cpuuser_msr
 	      || any.bitfield.cpumsr_imm || any.bitfield.cpuamx_transpose
-	      || any.bitfield.cpuamx_movrs))
+	      || any.bitfield.cpuamx_movrs || any.bitfield.cputile))
 	{
 	  /* These checks (verifying that APX_F() was properly used in the
 	     opcode table entry) make sure there's no need for an "else" to
@@ -2611,7 +2623,10 @@ match_simd_size (const i386_operand_type *t_types, unsigned int wanted,
 	   || (i.types[given].bitfield.zmmword
 	       && !t_types[wanted].bitfield.zmmword)
 	   || (i.types[given].bitfield.tmmword
-	       && !t_types[wanted].bitfield.tmmword));
+	       && !t_types[wanted].bitfield.tmmword)
+	   /* RegSIMD|Byte marks %bsr0; it is not the operand size.  */
+	   || (i.types[given].bitfield.byte
+	       && !t_types[wanted].bitfield.byte));
 }
 
 /* Return 1 if there is no conflict in any size between operand GIVEN
@@ -3352,6 +3367,15 @@ static void isa_disable (unsigned int idx)
 
   cpu_arch_isa_flags
     = cpu_flags_and_not (cpu_arch_isa_flags, cpu_arch[idx].disable);
+
+  /* TILE is internal. .noamx_tile and .noace_v1 do not automatically clear
+     it.  */
+  if (!cpu_arch_flags.bitfield.cpuamx_tile
+      && !cpu_arch_flags.bitfield.cpuace_v1)
+    {
+      cpu_arch_flags.bitfield.cputile = 0;
+      cpu_arch_isa_flags.bitfield.cputile = 0;
+    }
 }
 
 static void
@@ -3959,6 +3983,7 @@ const type_names[] =
   { { .bitfield = { .class = RegSIMD, .ymmword = 1 } }, "rYMM" },
   { { .bitfield = { .class = RegSIMD, .zmmword = 1 } }, "rZMM" },
   { { .bitfield = { .class = RegSIMD, .tmmword = 1 } }, "rTMM" },
+  { { .bitfield = { .class = RegSIMD, .byte = 1 } }, "bsr" },
   { { .bitfield = { .class = RegMask } }, "Mask reg" },
   { { .bitfield = { .class = RegBND } }, "rBND" },
 };
@@ -4303,7 +4328,7 @@ install_template (const insn_template *t)
 	   || maybe_cpu (t, CpuAVX512BW) || maybe_cpu (t, CpuBMI)
 	   || maybe_cpu (t, CpuBMI2) || maybe_cpu (t, CpuUSER_MSR)
 	   || maybe_cpu (t, CpuMSR_IMM) || maybe_cpu (t, CpuAMX_TRANSPOSE)
-	   || maybe_cpu (t, CpuAMX_MOVRS))
+	   || maybe_cpu (t, CpuAMX_MOVRS) || maybe_cpu (t, CpuTILE))
 	  && maybe_cpu (t, CpuAPX_F))
 	{
 	  if (need_evex_encoding (t))
@@ -6138,6 +6163,49 @@ optimize_encoding (void)
 
       i.imm_operands = 0;
     }
+  else if ((i.tm.base_opcode | 0x9) == 0x69
+	   && i.tm.opcode_space == SPACE_MAP6
+	   && i.types[1].bitfield.xmmword
+	   && !i.mask.reg
+	   && pp.encoding != encoding_evex
+	   && pp.encoding != encoding_egpr)
+    {
+      /* Optimize -O:
+	 vpinterleavehb %xmmL/mem, %xmmM, %xmmN
+	   -> vpunpckhbw %xmmL/mem, %xmmM, %xmmN (L, M, and N < 16)
+	 vpinterleavelb %xmmL/mem, %xmmM, %xmmN
+	   -> vpunpcklbw %xmmL/mem, %xmmM, %xmmN (L, M, and N < 16)
+	 vpinterleavehw %xmmL/mem, %xmmM, %xmmN
+	   -> vpunpckhwd %xmmL/mem, %xmmM, %xmmN (L, M, and N < 16)
+	 vpinterleavelw %xmmL/mem, %xmmM, %xmmN
+	   -> vpunpcklwd %xmmL/mem, %xmmM, %xmmN (L, M, and N < 16)
+       */
+      if (operand_type_check (i.types[0], disp)
+	  && i.op[0].disps->X_op == O_constant)
+	{
+	  /* Since the VEX prefix has 2 or 3 bytes, the EVEX prefix
+	     has 4 bytes, EVEX Disp8 has 1 byte and VEX Disp32 has 4
+	     bytes, we choose EVEX Disp8 over VEX Disp32.  */
+	  bool evex_disp8, vex_disp8;
+	  unsigned int memshift = i.memshift;
+	  offsetT n = i.op[0].disps->X_add_number;
+
+	  evex_disp8 = fits_in_disp8 (n);
+	  i.memshift = 0;
+	  vex_disp8 = fits_in_disp8 (n);
+	  if (evex_disp8 != vex_disp8)
+	    {
+	      i.memshift = memshift;
+	      return;
+	    }
+
+	  i.types[0].bitfield.disp8 = vex_disp8;
+	}
+      i.tm.opcode_modifier.evex = 0;
+      i.tm.opcode_modifier.vex = VEX128;
+      i.tm.opcode_modifier.vexw = VEXWIG;
+      i.tm.opcode_space = SPACE_0F;
+    }
 }
 
 /* Check whether the promoted (to address size) register is usable as index
@@ -6232,6 +6300,211 @@ optimize_nf_encoding (void)
       i.imm_operands = 0;
       --i.operands;
     }
+  else if ((i.tm.base_opcode | 3) == 0x83
+      && i.tm.extension_opcode == 6
+      && i.op[0].imms->X_op == O_constant
+      && (i.op[0].imms->X_add_number == -1
+	  /* See comment above.  */
+	  || (i.op[0].imms->X_add_number == 0xff
+	      && (i.suffix == BYTE_MNEM_SUFFIX
+		  || i.types[i.operands - 1].bitfield.byte))))
+    {
+      /* Optimize: -O:
+	   {nf} xorb $~0, ...       -> notb ...
+	   {nf} xorb $0xff, ...     -> notb ...
+
+	   {nf} xorw $~0, ...       -> notw ...
+
+	   {nf} xorl $~0, %N, %N    -> notl %N
+	   {nf} xorl $~0, %M/m, %N  -> notl %M/m, %N
+	   {nf} xorl $~0, %N/m      -> notl %N/m
+
+	   {nf} xorq $~0, %N, %N    -> notq %N
+	   {nf} xorq $~0, %M/m, %N  -> notq %M/m, %N
+	   {nf} xorq $~0, %N/m      -> notq %N/m
+       */
+      i.tm.base_opcode = 0xf6;
+      i.tm.extension_opcode = 2;
+      i.tm.opcode_modifier.w = 1;
+      pp.has_nf = false;
+
+      copy_operand (0, 1);
+      copy_operand (1, 2);
+
+      i.imm_operands = 0;
+      if (i.operands == 2
+	  || (i.reg_operands == 2
+	      && (i.types[1].bitfield.dword || i.types[1].bitfield.qword)
+	      && i.op[0].regs == i.op[1].regs))
+	{
+       i.tm.opcode_space = SPACE_BASE;
+       i.tm.opcode_modifier.evex = 0;
+       i.tm.opcode_modifier.vexvvvv = 0;
+	  i.operands = 1;
+	}
+      else
+	i.operands = 2;
+      i.reg_operands = i.operands - i.mem_operands;
+    }
+  else if (i.tm.base_opcode == 0x80
+	   && i.tm.extension_opcode == 4
+	   && i.reg_operands + 1 == i.operands
+	   && !i.prefix[DATA_PREFIX]
+	   && !i.prefix[REX_PREFIX]
+	   && i.op[0].imms->X_op == O_constant
+	   && i.op[0].imms->X_add_number >= 0
+	   && i.op[0].imms->X_add_number <= (optimize_for_space ? 0xffff : 0xff)
+	   && is_plausible_suffix (1)
+	   && !i.types[1].bitfield.byte
+	   && (!i.types[1].bitfield.word
+	       || (i.reg_operands == 2
+		   && i.op[0].imms->X_add_number <= 0xff)))
+    {
+      /* Optimize: -O:
+	   {nf} andq $imm8, %rN, %rM   -> {nf} andb $imm8, %rN, %rM
+	   {nf} andl $imm8, %rN, %rM   -> {nf} andb $imm8, %rN, %rM
+	   {nf} andw $imm8, %rN, %rM   -> {nf} andb $imm8, %rN, %rM
+
+	   {nf} andq $imm8, %rN        -> {nf} andb $imm8, %rN, %rN
+	   {nf} andl $imm8, %rN        -> {nf} andb $imm8, %rN, %rN
+
+	 Optimize: -Os:
+	   {nf} andq $imm16, %rN, %rM  -> {nf} andw $imm16, %rN, %rM
+	   {nf} andl $imm16, %rN, %rM  -> {nf} andw $imm16, %rN, %rM
+
+	   {nf} andq $imm16, %rN       -> {nf} andw $imm16, %rN, %rN
+	   {nf} andl $imm16, %rN       -> {nf} andw $imm16, %rN, %rN
+       */
+      if (i.reg_operands == 1)
+	{
+	  copy_operand (2, 1);
+	  i.tm.opcode_modifier.vexvvvv = VexVVVV_DST;
+	  i.reg_operands = 2;
+	  i.operands = 3;
+	}
+
+      if (i.op[0].imms->X_add_number <= 0xff)
+	{
+	  i.types[0].bitfield.imm8 = 1;
+	  i.types[0].bitfield.imm16 = 0;
+	  i.types[2].bitfield.byte = 1;
+	  i.suffix = 0;
+	  i.tm.opcode_modifier.w = 0;
+	  i.tm.opcode_modifier.vexw = VEXWIG;
+	}
+      else
+	{
+	  i.types[0].bitfield.imm16 = 1;
+	  i.tm.opcode_modifier.size = SIZE16;
+	  i.tm.opcode_modifier.vexw = VEXW0;
+	}
+
+      i.types[0].bitfield.imm32 = 0;
+      i.types[0].bitfield.imm32s = 0;
+    }
+  else if (optimize_for_space
+	   && i.tm.base_opcode == 0x80
+	   && i.tm.extension_opcode == 4
+	   && i.reg_operands + 1 == i.operands
+	   && !i.prefix[DATA_PREFIX]
+	   && !i.prefix[REX_PREFIX]
+	   && i.op[0].imms->X_op == O_constant
+	   && i.op[0].imms->X_add_number < 0
+	   && i.op[0].imms->X_add_number >= ~0xffff
+	   && is_plausible_suffix (1)
+	   && (i.types[1].bitfield.qword
+	       ? (i.reg_operands == 1
+		  || i.op[1].regs == i.op[2].regs)
+	       : (i.types[1].bitfield.word
+		  && i.reg_operands == 1
+		  && i.op[0].imms->X_add_number >= ~0xff)))
+    {
+      /* Optimize: -Os:
+	   {nf} andq $~imm8, %rN, %rN   -> {nf} andb $~imm8, %rN
+	   {nf} andq $~imm8, %rN        -> {nf} andb $~imm8, %rN
+	   {nf} andw $~imm8, %rN        -> {nf} andb $~imm8, %rN
+
+	   {nf} andq $~imm16, %rN, %rN  -> {nf} andw $~imm16, %rN
+	   {nf} andq $~imm16, %rN       -> {nf} andw $~imm16, %rN
+       */
+      if (i.reg_operands == 2)
+	{
+	  i.tm.opcode_modifier.vexvvvv = 0;
+	  i.reg_operands = 1;
+	  i.operands = 2;
+	}
+
+      if (i.op[0].imms->X_add_number >= ~0xff)
+	{
+	  i.types[0].bitfield.imm8 = 1;
+	  i.types[0].bitfield.imm16 = 0;
+	  i.types[1].bitfield.byte = 1;
+	  i.suffix = 0;
+	  i.tm.opcode_modifier.w = 0;
+	  i.tm.opcode_modifier.vexw = VEXWIG;
+	}
+      else
+	{
+	  i.types[0].bitfield.imm16 = 1;
+	  i.tm.opcode_modifier.size = SIZE16;
+	  i.tm.opcode_modifier.vexw = VEXW0;
+	}
+
+      i.types[0].bitfield.imm32 = 0;
+      i.types[0].bitfield.imm32s = 0;
+    }
+  else if (optimize_for_space
+	   && i.tm.base_opcode == 0x80
+	   && (i.tm.extension_opcode == 1 || i.tm.extension_opcode == 6)
+	   && i.reg_operands + 1 == i.operands
+	   && !i.prefix[DATA_PREFIX]
+	   && !i.prefix[REX_PREFIX]
+	   && i.op[0].imms->X_op == O_constant
+	   && i.op[0].imms->X_add_number >= 0
+	   && i.op[0].imms->X_add_number <= 0xffff
+	   && is_plausible_suffix (1)
+	   && (i.types[1].bitfield.qword
+	       ? (i.reg_operands == 1
+		  || i.op[1].regs == i.op[2].regs)
+	       : (i.types[1].bitfield.word
+		  && i.reg_operands == 1
+		  && i.op[0].imms->X_add_number <= 0xff)))
+    {
+      /* Optimize: -Os:
+	   OR one of or / xor:
+	   {nf} ORq $imm8, %rN, %rN   -> {nf} ORb $imm8, %rN
+	   {nf} ORq $imm8, %rN        -> {nf} ORb $imm8, %rN
+	   {nf} ORw $imm8, %rN        -> {nf} ORb $imm8, %rN
+
+	   {nf} ORq $imm16, %rN, %rN  -> {nf} ORw $imm16, %rN
+	   {nf} ORq $imm16, %rN       -> {nf} ORw $imm16, %rN
+       */
+      if (i.reg_operands == 2)
+	{
+	  i.tm.opcode_modifier.vexvvvv = 0;
+	  i.reg_operands = 1;
+	  i.operands = 2;
+	}
+
+      if (i.op[0].imms->X_add_number <= 0xff)
+	{
+	  i.types[0].bitfield.imm8 = 1;
+	  i.types[0].bitfield.imm16 = 0;
+	  i.types[1].bitfield.byte = 1;
+	  i.suffix = 0;
+	  i.tm.opcode_modifier.w = 0;
+	  i.tm.opcode_modifier.vexw = VEXWIG;
+	}
+      else
+	{
+	  i.types[0].bitfield.imm16 = 1;
+	  i.tm.opcode_modifier.size = SIZE16;
+	  i.tm.opcode_modifier.vexw = VEXW0;
+	}
+
+      i.types[0].bitfield.imm32 = 0;
+      i.types[0].bitfield.imm32s = 0;
+    }
   else if (i.tm.base_opcode == 0xc0
 	   && i.op[0].imms->X_op == O_constant
 	   && i.op[0].imms->X_add_number
@@ -6318,6 +6591,42 @@ optimize_nf_encoding (void)
 	  i.reg_operands = 2;
 	  copy_operand (2, 1);
 	}
+    }
+  else if (i.tm.base_opcode == 0x6b
+	   && i.op[0].imms->X_op == O_constant
+	   && i.op[0].imms->X_add_number == -1
+	   && (!i.types[i.operands - 1].bitfield.word
+	       || i.tm.mnem_off == MN_imulzu
+	       || i.operands == 2
+	       || (i.reg_operands == 2
+		   && i.op[1].regs == i.op[2].regs)))
+    {
+      /* Optimize: -O:
+	   {nf} imulzuw $~0, %M/m, %N  -> {nf} negw %M/m, %N
+	   {nf} imulzuw $~0, %N        -> {nf} negw %N, %N
+	   {nf} imulw   $~0, %N, %N    -> {nf} negw %N
+	   {nf} imulw   $~0, %N        -> {nf} negw %N
+
+	   {nf} imull   $~0, ...       -> {nf} negl ...
+	   {nf} imulq   $~0, ...       -> {nf} negq ...
+       */
+      i.tm.base_opcode = 0xf7;
+      i.tm.extension_opcode = 3;
+      i.tm.opcode_modifier.operandconstraint = 0;
+
+      copy_operand (0, 1);
+      if (i.operands == 3)
+	copy_operand (1, 2);
+
+      i.imm_operands = 0;
+      if (!i.types[1].bitfield.word)
+	--i.operands;
+      else
+	i.operands = 1 + (i.tm.mnem_off == MN_imulzu);
+      i.reg_operands = i.operands - i.mem_operands;
+
+      if (i.operands == 2)
+	i.tm.opcode_modifier.vexvvvv = VexVVVV_DST;
     }
 
   if (optimize_for_space
@@ -6640,20 +6949,12 @@ static int
 load_insn_p (void)
 {
   unsigned int dest;
-  int any_vex_p = is_any_vex_encoding (&i.tm);
   unsigned int base_opcode = i.tm.base_opcode | 1;
 
-  if (!any_vex_p)
-    {
-      /* Anysize insns: lea, invlpg, clflush, prefetch*, bndmk, bndcl, bndcu,
-	 bndcn, bndstx, bndldx, clflushopt, clwb, cldemote.  */
-      if (i.tm.opcode_modifier.operandconstraint == ANY_SIZE)
-	return 0;
-
-      /* pop.   */
-      if (i.tm.mnem_off == MN_pop)
-	return 1;
-    }
+  /* Anysize insns: lea, invlpg, clflush, prefetch*, bndmk, bndcl, bndcu,
+     bndcn, bndstx, bndldx, clflushopt, clwb, cldemote.  */
+  if (i.tm.opcode_modifier.operandconstraint == ANY_SIZE)
+    return 0;
 
   if (i.tm.opcode_space == SPACE_BASE)
     {
@@ -6663,7 +6964,7 @@ load_insn_p (void)
 	return 1;
 
       /* movs, cmps, lods, scas.  */
-      if ((i.tm.base_opcode | 0xb) == 0xaf)
+      if ((base_opcode | 0xa) == 0xaf)
 	return 1;
 
       /* outs, xlatb.  */
@@ -6676,17 +6977,28 @@ load_insn_p (void)
 
   /* No memory operand.  */
   if (!i.mem_operands)
-    return 0;
+    {
+      /* pop.   */
+      if (i.tm.mnem_off == MN_pop)
+	return 1;
 
-  if (any_vex_p)
+    return 0;
+    }
+
+  if (is_any_vex_encoding (&i.tm))
     {
       if (i.tm.mnem_off == MN_vldmxcsr)
 	return 1;
     }
   else if (i.tm.opcode_space == SPACE_BASE)
     {
-      /* test, not, neg, mul, imul, div, idiv.  */
-      if (base_opcode == 0xf7 && i.tm.extension_opcode != 1)
+      /* add, or, adc, sbb, and, sub, xor, cmp, test, xchg.  */
+      if ((base_opcode | 0x38) == 0x39
+	  || (base_opcode | 2) == 0x87)
+	return 1;
+
+      /* test, neg, mul, imul, div, idiv.  */
+      if (base_opcode == 0xf7 && i.tm.extension_opcode != 2)
 	return 1;
 
       /* inc, dec.  */
@@ -6694,12 +7006,19 @@ load_insn_p (void)
 	return 1;
 
       /* add, or, adc, sbb, and, sub, xor, cmp.  */
-      if (i.tm.base_opcode >= 0x80 && i.tm.base_opcode <= 0x83)
+      if ((base_opcode | 2) == 0x83)
 	return 1;
 
       /* rol, ror, rcl, rcr, shl/sal, shr, sar. */
       if ((base_opcode == 0xc1 || (base_opcode | 2) == 0xd3)
-	  && i.tm.extension_opcode != 6)
+	  && (!operand_type_check (i.types[0], imm)
+	      || i.op[0].imms->X_op != O_constant
+	      || i.op[0].imms->X_add_number != 0))
+	return 1;
+
+      /* arpl.  (Also movxsd, which otherwise would be covered towards
+	 the end of the function.)  */
+      if (i.tm.base_opcode == 0x63)
 	return 1;
 
       /* Check for x87 instructions.  */
@@ -6745,30 +7064,60 @@ load_insn_p (void)
   else if (i.tm.opcode_space == SPACE_0F)
     {
       /* bt, bts, btr, btc.  */
-      if (i.tm.base_opcode == 0xba
-	  && (i.tm.extension_opcode | 3) == 7)
+      if ((i.tm.base_opcode == 0xba
+	   && (i.tm.extension_opcode | 3) == 7)
+	  || (i.tm.base_opcode | 0x18) == 0xbb)
 	return 1;
 
-      /* cmpxchg8b, cmpxchg16b, xrstors, vmptrld.  */
+      /* shld, shrd.  */
+      if ((base_opcode | 8) == 0xad
+	  && (!operand_type_check (i.types[0], imm)
+	      || i.op[0].imms->X_op != O_constant
+	      || i.op[0].imms->X_add_number != 0))
+	return 1;
+
+      /* cmpxchg8b, cmpxchg16b, xrstors, vmptrld, vmxon, vmclear, vmptrst.  */
       if (i.tm.base_opcode == 0xc7
-	  && i.tm.opcode_modifier.opcodeprefix == PREFIX_NONE
-	  && (i.tm.extension_opcode == 1 || i.tm.extension_opcode == 3
-	      || i.tm.extension_opcode == 6))
+	  && ((i.tm.opcode_modifier.opcodeprefix == PREFIX_NONE
+	       && ((i.tm.extension_opcode | 2) == 3))
+	      || (i.tm.extension_opcode | 1) == 7))
 	return 1;
 
-      /* fxrstor, ldmxcsr, xrstor.  */
+      /* vmread.  (Also vcvtts{s,d}2usi and vcvttp{s,d}2uqq, which otherwise
+	 would be covered towards the end of the function.)  */
+      if (i.tm.base_opcode == 0x78)
+	return 1;
+
+      /* fxrstor, ldmxcsr, xrstor, xsave, xsaveopt.  */
       if (i.tm.base_opcode == 0xae
 	  && (i.tm.extension_opcode == 1
 	      || i.tm.extension_opcode == 2
-	      || i.tm.extension_opcode == 5))
+	      || i.tm.extension_opcode == 5
+	      || (i.tm.opcode_modifier.opcodeprefix == PREFIX_NONE
+		  && (i.tm.extension_opcode | 2) == 6)))
 	return 1;
 
-      /* lgdt, lidt, lmsw.  */
-      if (i.tm.base_opcode == 0x01
+      /* lldt, verr, verw.  */
+      if (i.tm.base_opcode == 0x00
 	  && (i.tm.extension_opcode == 2
-	      || i.tm.extension_opcode == 3
-	      || i.tm.extension_opcode == 6))
+	      || (i.tm.extension_opcode | 1) == 5))
 	return 1;
+
+      /* lgdt, lmsw.  */
+      if (i.tm.base_opcode == 0x01
+	  && (i.tm.extension_opcode | 4) == 6)
+	return 1;
+
+      /* cmpxchg, xadd.  */
+      if (base_opcode == 0xb1 || base_opcode == 0xc1)
+	return 1;
+    }
+  else if (i.tm.opcode_space == SPACE_0F38)
+    {
+      /* invpcid.  */
+      if (i.tm.base_opcode == 0x82
+	  && i.tm.opcode_modifier.opcodeprefix == PREFIX_0X66)
+	return 0;
     }
 
   dest = i.operands - 1;
@@ -6778,15 +7127,6 @@ load_insn_p (void)
        || i.reg_operands + i.mem_operands == 4)
       && i.types[dest].bitfield.imm8)
     dest--;
-
-  /* add, or, adc, sbb, and, sub, xor, cmp, test, xchg.  */
-  if (i.tm.opcode_space == SPACE_BASE
-      && ((base_opcode | 0x38) == 0x39
-	  || (base_opcode | 2) == 0x87))
-    return 1;
-
-  if (i.tm.mnem_off == MN_xadd)
-    return 1;
 
   /* Check for load instruction.  */
   return (i.types[dest].bitfield.class != ClassNone
@@ -9900,7 +10240,8 @@ match_template (char mnem_suffix)
 		      && (intel_syntax || intel_mnemonic))
 		    found_reverse_match |= Opcode_FloatR;
 		}
-	      else if (is_cpu (t, CpuFMA4) || is_cpu (t, CpuXOP))
+	      else if (is_cpu (t, CpuFMA4) || is_cpu (t, CpuXOP)
+		       || is_cpu (t, CpuACE_V1))
 		{
 		  found_reverse_match = Opcode_VexW;
 		  goto check_operands_345;
@@ -10225,8 +10566,10 @@ match_template (char mnem_suffix)
 	 flipping VEX.W.  */
       i.tm.opcode_modifier.vexw ^= VEXW0 ^ VEXW1;
 
-      /* In 3-operand insns XOP.W changes which operand goes into XOP.vvvv.  */
-      i.tm.opcode_modifier.vexvvvv = VexVVVV_SRC1;
+      /* In most 3-operand insns XOP.W changes which operand goes into
+	 XOP.vvvv.  */
+      if (!is_cpu (t, CpuACE_V1))
+	i.tm.opcode_modifier.vexvvvv = VexVVVV_SRC1;
 
     swap_first_2:
       j = i.tm_types[0].bitfield.imm8;
@@ -11198,9 +11541,10 @@ process_operands (void)
 	{
 	case RegSIMD:
 	  op = 1;
-	  if (i.operands == 2)
+	  if (i.types[i.operands - 1].bitfield.tmmword)
 	    {
-	      /* AMX-TRANSPOSE operand 2: N must be a multiple of 2. */
+	      /* AMX-TRANSPOSE/ACE_OP_FP64 operand 2: N must be a multiple
+		 of 2. */
 	      extra = 1;
 	    }
 	  else
@@ -11222,13 +11566,30 @@ process_operands (void)
 
       first = i.op[op].regs - (register_number (i.op[op].regs) & extra);
       if (i.op[op].regs != first)
-	as_warn (_("operand %u `%s%s' implicitly denotes"
-		   " `%s%s' to `%s%s' group in `%s'"),
-		 intel_syntax ? i.operands - op : op + 1,
-		 register_prefix, i.op[op].regs->reg_name,
-		 register_prefix, first[0].reg_name,
-		 register_prefix, first[extra].reg_name,
-		 insn_name (&i.tm));
+	/* For register pairs under AVX512-{4FMAPS, 4VNNIW},
+	   AVX512-VP2INTERSECT, AMX_TRANSPOSE, improper register
+	   number will be implicitly handled by hardware to its
+	   valid register number.  For all the other register
+	   pairs, hardware will raise #UD.  */
+	{
+	  if (is_cpu (&i.tm, CpuAVX512_4FMAPS)
+	      || is_cpu (&i.tm, CpuAVX512_4VNNIW)
+	      || is_cpu (&i.tm, CpuAVX512_VP2INTERSECT)
+	      || is_cpu (&i.tm, CpuAMX_TRANSPOSE))
+	    as_warn (_("operand %u `%s%s' implicitly denotes"
+		       " `%s%s' to `%s%s' group in `%s'"),
+		     intel_syntax ? i.operands - op : op + 1,
+		     register_prefix, i.op[op].regs->reg_name,
+		     register_prefix, first[0].reg_name,
+		     register_prefix, first[extra].reg_name,
+		     insn_name (&i.tm));
+	  else
+	    as_bad (_("operand %u `%s%s' invalid in `%s',"
+		      " must use even register number"),
+		    intel_syntax ? i.operands - op : op + 1,
+		    register_prefix, i.op[op].regs->reg_name,
+		    insn_name (&i.tm));
+	}
     }
   else if (i.tm.opcode_modifier.operandconstraint == REG_KLUDGE)
     {
@@ -12588,7 +12949,7 @@ output_insn (const struct last_insn *last_insn)
       unsigned int feature_2_used = 0;
 
       if ((i.xstate & xstate_tmm) == xstate_tmm
-	  || is_cpu (&i.tm, CpuAMX_TILE))
+	  || is_cpu (&i.tm, CpuTILE))
 	feature_2_used |= GNU_PROPERTY_X86_FEATURE_2_TMM;
 
       if (is_cpu (&i.tm, Cpu8087)
@@ -17073,8 +17434,14 @@ static bool check_register (const reg_entry *r)
     return false;
 
   if (r->reg_type.bitfield.tmmword
-      && (!cpu_arch_flags.bitfield.cpuamx_tile
+      && (!cpu_arch_flags.bitfield.cputile
           || flag_code != CODE_64BIT))
+    return false;
+
+  if (r->reg_type.bitfield.class == RegSIMD
+      && r->reg_type.bitfield.byte
+      && (!cpu_arch_flags.bitfield.cpuace_v1
+	  || flag_code != CODE_64BIT))
     return false;
 
   if (r->reg_type.bitfield.class == RegBND && !cpu_arch_flags.bitfield.cpumpx)

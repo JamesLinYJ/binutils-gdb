@@ -23,7 +23,6 @@
 #include "target.h"
 #include "gdbsupport/gdb_wait.h"
 #include "gdbsupport/gdb_regex.h"
-#include "gdb_vfork.h"
 #include "linespec.h"
 #include "expression.h"
 #include "frame.h"
@@ -59,6 +58,8 @@
 #include "gdbsupport/pathstuff.h"
 #include "gdbsupport/gdb_tilde_expand.h"
 #include "gdbsupport/eintr.h"
+#include "gdbsupport/scoped_ignore_signal.h"
+#include "diagnostics.h"
 
 #ifdef TUI
 #include "tui/tui.h"
@@ -72,7 +73,7 @@
 
 static void print_sal_location (const symtab_and_line &sal);
 
-static void ambiguous_line_spec (gdb::array_view<const symtab_and_line> sals,
+static void ambiguous_line_spec (gdb::span<const symtab_and_line> sals,
 				 const char *format, ...)
   ATTRIBUTE_PRINTF (2, 3);
 
@@ -910,7 +911,13 @@ run_under_shell (const char *arg, int from_tty)
 #else /* Can fork.  */
   int status, pid;
 
-  if ((pid = vfork ()) == 0)
+  /* On some hosts (like macOS and Solaris) vfork is deprecated, so ignore the
+     corresponding Wdeprecated-declarations.  */
+  DIAGNOSTIC_PUSH
+  DIAGNOSTIC_IGNORE_DEPRECATED_DECLARATIONS
+  pid = vfork ();
+  DIAGNOSTIC_POP
+  if (pid == 0)
     {
       const char *p, *user_shell = get_shell ();
 
@@ -1158,7 +1165,26 @@ pipe_command (const char *arg, int from_tty)
 
   int exit_status;
   {
-    SCOPE_EXIT { exit_status = pclose (to_shell_command); };
+    /* If GDB writes to the pipe after the sub-process has exited (for example,
+       with "lots-of-output | head -1"), GDB would receive a SIGPIPE, whose
+       default behavior is to end the process.  Ignore SIGPIPE for the duration
+       of the command.
+
+       With SIGPIPE ignored, the writes will fail with EPIPE, which stdio_file
+       ignores.
+
+       Note that if GDB is built with Python, SIGPIPE will already be ignored,
+       since that is done during Python initialization.  */
+    scoped_ignore_sigpipe ignore_sigpipe;
+
+    SCOPE_EXIT
+      {
+	/* Flush explicitly, ignoring errors, so that a failure to write
+	   buffered output (for instance, with EPIPE) doesn't make pclose fail
+	   and hide the exit status of the shell command.  */
+	fflush (to_shell_command);
+	exit_status = pclose (to_shell_command);
+      };
 
     stdio_file pipe_file (to_shell_command);
 
@@ -2312,7 +2338,7 @@ print_sal_location (const symtab_and_line &sal)
    ambiguous.  */
 
 static void
-ambiguous_line_spec (gdb::array_view<const symtab_and_line> sals,
+ambiguous_line_spec (gdb::span<const symtab_and_line> sals,
 		     const char *format, ...)
 {
   va_list ap;
@@ -2960,7 +2986,7 @@ $_shell - execute a shell command and return the result.\n\
 
   add_cmd ("commands", no_set_class, show_commands, _("\
 Show the history of commands you typed.\n\
-You can supply a command number to start with, or a `+' to start after\n\
+You can supply a command number to start with, or a \"+\" to start after\n\
 the previous command number shown."),
 	   &showlist);
 
@@ -3069,7 +3095,7 @@ you must type \"disassemble 'foo.c'::bar\" and not \"disassemble foo.c:bar\"."))
   set_cmd_completer_handle_brkchars (c, disassemble_command_completer);
 
   c = add_com ("make", class_support, make_command, _("\
-Run the ``make'' program using the rest of the line as arguments."));
+Run the \"make\" program using the rest of the line as arguments."));
   set_cmd_completer (c, deprecated_filename_completer);
 
   c = add_cmd ("user", no_class, show_user, _("\

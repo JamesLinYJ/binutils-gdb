@@ -25,6 +25,7 @@
 #include "charset-list.h"
 #include "gdbsupport/environ.h"
 #include "arch-utils.h"
+#include <utility>
 
 #ifdef USE_WIN32API
 #include <windows.h>
@@ -107,7 +108,10 @@ static iconv_t
 phony_iconv_open (const char *to, const char *from)
 {
   if (!streq (to, "wchar_t") && !streq (to, GDB_DEFAULT_HOST_CHARSET))
-    return -1;
+    {
+      errno = EINVAL;
+      return -1;
+    }
 
   if (streq (from, "UTF-32BE") || streq (from, "UTF-32"))
     return 1;
@@ -116,7 +120,10 @@ phony_iconv_open (const char *to, const char *from)
     return 2;
 
   if (!streq (from, "wchar_t") && !streq (from, GDB_DEFAULT_HOST_CHARSET))
-    return -1;
+    {
+      errno = EINVAL;
+      return -1;
+    }
 
   return 0;
 }
@@ -128,13 +135,13 @@ phony_iconv_close (iconv_t arg)
 }
 
 static size_t
-phony_iconv (iconv_t utf_flag, const char **inbuf, size_t *inbytesleft,
+phony_iconv (iconv_t cd, const char **inbuf, size_t *inbytesleft,
 	     char **outbuf, size_t *outbytesleft)
 {
-  if (utf_flag)
+  if (cd)
     {
       enum bfd_endian endian
-	= utf_flag == 1 ? BFD_ENDIAN_BIG : BFD_ENDIAN_LITTLE;
+	= cd == 1 ? BFD_ENDIAN_BIG : BFD_ENDIAN_LITTLE;
       while (*inbytesleft >= 4)
 	{
 	  unsigned long c
@@ -196,12 +203,12 @@ phony_iconv (iconv_t utf_flag, const char **inbuf, size_t *inbytesleft,
    map ENOENT to gnulib's EILSEQ, leaving callers agnostic.  */
 
 static size_t
-gdb_iconv (iconv_t utf_flag, ICONV_CONST char **inbuf, size_t *inbytesleft,
+gdb_iconv (iconv_t cd, ICONV_CONST char **inbuf, size_t *inbytesleft,
 	   char **outbuf, size_t *outbytesleft)
 {
   size_t ret;
 
-  ret = iconv (utf_flag, inbuf, inbytesleft, outbuf, outbytesleft);
+  ret = iconv (cd, inbuf, inbytesleft, outbuf, outbytesleft);
   if (errno == ENOENT)
     errno = EILSEQ;
   return ret;
@@ -349,13 +356,13 @@ validate (struct gdbarch *gdbarch)
 
   desc = iconv_open (target_wide_cset, host_cset);
   if (desc == (iconv_t) -1)
-    error (_("Cannot convert between character sets `%s' and `%s'"),
+    error (_("Cannot convert between character sets \"%s\" and \"%s\""),
 	   target_wide_cset, host_cset);
   iconv_close (desc);
 
   desc = iconv_open (target_cset, host_cset);
   if (desc == (iconv_t) -1)
-    error (_("Cannot convert between character sets `%s' and `%s'"),
+    error (_("Cannot convert between character sets \"%s\" and \"%s\""),
 	   target_cset, host_cset);
   iconv_close (desc);
 
@@ -547,7 +554,7 @@ convert_between_encodings (const char *from, const char *to,
 		/* Invalid input sequence.  */
 		if (translit == translit_none)
 		  error (_("Could not convert character "
-			   "to `%s' character set"), to);
+			   "to \"%s\" character set"), to);
 
 		/* We emit escape sequence for the bytes, skip them,
 		   and try again.  */
@@ -663,12 +670,16 @@ wchar_iterator::iterate (enum wchar_iterate_result *out_result,
 	      continue;
 
 	    case EINVAL:
-	      /* Incomplete input sequence.  Let the caller know, and
-		 arrange for future calls to see EOF.  */
+	      /* Incomplete input sequence.  We still might have converted a
+		 character; if so, return it.  */
+	      if (out_avail < out_request * sizeof (gdb_wchar_t))
+		break;
+
+	      /* Otherwise, let the caller know and arrange for future calls
+		 to see EOF.  */
 	      *out_result = wchar_iterate_incomplete;
 	      *ptr = m_input;
-	      *len = m_bytes;
-	      m_bytes = 0;
+	      *len = std::exchange (m_bytes, 0);
 	      return 0;
 
 	    default:
@@ -1044,11 +1055,11 @@ INIT_GDB_FILE (charset)
 			charset_enum, &host_charset_name, _("\
 Set the host and target character sets."), _("\
 Show the host and target character sets."), _("\
-The `host character set' is the one used by the system GDB is running on.\n\
-The `target character set' is the one used by the program being debugged.\n\
+The \"host character set\" is the one used by the system GDB is running on.\n\
+The \"target character set\" is the one used by the program being debugged.\n\
 You may only use supersets of ASCII for your host character set; GDB does\n\
 not support any others.\n\
-To see a list of the character sets GDB supports, type `set charset <TAB>'."),
+To see a list of the character sets GDB supports, type \"set charset <TAB>\"."),
 			/* Note that the sfunc below needs to set
 			   target_charset_name, because the 'set
 			   charset' command sets two variables.  */
@@ -1060,10 +1071,10 @@ To see a list of the character sets GDB supports, type `set charset <TAB>'."),
 			charset_enum, &host_charset_name, _("\
 Set the host character set."), _("\
 Show the host character set."), _("\
-The `host character set' is the one used by the system GDB is running on.\n\
+The \"host character set\" is the one used by the system GDB is running on.\n\
 You may only use supersets of ASCII for your host character set; GDB does\n\
 not support any others.\n\
-To see a list of the character sets GDB supports, type `set host-charset <TAB>'."),
+To see a list of the character sets GDB supports, type \"set host-charset <TAB>\"."),
 			set_host_charset_sfunc,
 			show_host_charset_name,
 			&setlist, &showlist);
@@ -1075,10 +1086,10 @@ To see a list of the character sets GDB supports, type `set host-charset <TAB>'.
 			charset_enum, &target_charset_name, _("\
 Set the target character set."), _("\
 Show the target character set."), _("\
-The `target character set' is the one used by the program being debugged.\n\
+The \"target character set\" is the one used by the program being debugged.\n\
 GDB translates characters and strings between the host and target\n\
 character sets as needed.\n\
-To see a list of the character sets GDB supports, type `set target-charset'<TAB>"),
+To see a list of the character sets GDB supports, type \"set target-charset\"<TAB>"),
 			set_target_charset_sfunc,
 			show_target_charset_name,
 			&setlist, &showlist);
@@ -1091,12 +1102,12 @@ To see a list of the character sets GDB supports, type `set target-charset'<TAB>
 			_("\
 Set the target wide character set."), _("\
 Show the target wide character set."), _("\
-The `target wide character set' is the one used by the program being debugged.\
-\nIn particular it is the encoding used by `wchar_t'.\n\
+The \"target wide character set\" is the one used by the program being debugged.\
+\nIn particular it is the encoding used by \"wchar_t\".\n\
 GDB translates characters and strings between the host and target\n\
 character sets as needed.\n\
 To see a list of the character sets GDB supports, type\n\
-`set target-wide-charset'<TAB>"),
+\"set target-wide-charset\"<TAB>"),
 			set_target_wide_charset_sfunc,
 			show_target_wide_charset_name,
 			&setlist, &showlist);

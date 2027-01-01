@@ -77,6 +77,7 @@
 #include "interps.h"
 #include "finish-thread-state.h"
 #include "buffered-streams.h"
+#include <utility>
 
 /* Prototypes for local functions */
 
@@ -413,9 +414,9 @@ get_detach_signal (process_stratum_target *proc_target, ptid_t ptid)
 
 static struct cmd_list_element *stop_command;
 
-/* Nonzero if we want to give control to the user when we're notified
-   of shared library events by the dynamic linker.  */
-int stop_on_solib_events;
+/* See infrun.h.  */
+
+bool stop_on_solib_events;
 
 /* Enable or disable optional shared library event breakpoints
    as appropriate when the above flag is changed.  */
@@ -1083,9 +1084,8 @@ handle_vfork_child_exec_or_exit (int exec)
 
       /* This exec or exit marks the end of the shared memory region
 	 between the parent and the child.  Break the bonds.  */
-      inferior *vfork_parent = inf->vfork_parent;
-      inf->vfork_parent->vfork_child = nullptr;
-      inf->vfork_parent = nullptr;
+      inferior *vfork_parent = std::exchange (inf->vfork_parent, nullptr);
+      vfork_parent->vfork_child = nullptr;
 
       /* If the user wanted to detach from the parent, now is the
 	 time.  */
@@ -1115,8 +1115,7 @@ handle_vfork_child_exec_or_exit (int exec)
 	     the spaces has the desired effect.  Yes, this is "sort
 	     of" a hack.  */
 
-	  pspace = inf->pspace;
-	  inf->pspace = nullptr;
+	  pspace = std::exchange (inf->pspace, nullptr);
 	  address_space_ref_ptr aspace = std::move (inf->aspace);
 
 	  if (print_inferior_events)
@@ -1235,7 +1234,7 @@ handle_vfork_done (thread_info *event_thread)
   gdb_assert (event_thread->inf->thread_waiting_for_vfork_done == event_thread);
 
   event_thread->inf->thread_waiting_for_vfork_done = nullptr;
-  event_thread->inf->pspace->breakpoints_not_allowed = 0;
+  event_thread->inf->pspace->breakpoints_not_allowed = false;
 
   /* On non-stop targets, we stopped all the inferior's threads in follow_fork,
      resume them now.  On all-stop targets, everything that needs to be resumed
@@ -2413,7 +2412,7 @@ set_schedlock_func (const char *args, int from_tty, struct cmd_list_element *c)
    process.  */
 bool sched_multi = false;
 
-/* Try to setup for software single stepping.  Return true if target_resume()
+/* Try to set up for software single stepping.  Return true if target_resume()
    should use hardware single step.
 
    GDBARCH the current gdbarch.  */
@@ -2994,7 +2993,7 @@ resume_1 (enum gdb_signal sig)
 	 where we should _always_ single-step, even if we have a
 	 step-resume breakpoint, like when a software watchpoint is
 	 set.  Assuming single-stepping and delivering a signal at the
-	 same time would takes us to the signal handler, then we could
+	 same time would take us to the signal handler, then we could
 	 have removed the breakpoint at PC to step over it.  However,
 	 some hardware step targets (like e.g., Mac OS) can't step
 	 into signal handlers, and for those, we need to leave the
@@ -4886,7 +4885,17 @@ fetch_inferior_event ()
 	    if (!non_stop
 		&& cmd_done
 		&& ecs.ws.kind () != TARGET_WAITKIND_NO_RESUMED)
-	      restore_thread.dont_restore ();
+	      {
+		restore_thread.dont_restore ();
+
+		/* Save current thread for remember-threads-per-inferior feature.
+		   This handles automatic event-driven thread switches (breakpoints,
+		   signals, schedule-multiple execution) which don't trigger the
+		   user_selected_context_changed observer.  The observer only fires
+		   for explicit user commands like "thread X" or "inferior Y".  */
+		if (remember_inferior_threads)
+		  save_inferior_last_thread ();
+	      }
 	  }
       }
 
@@ -6332,7 +6341,9 @@ handle_inferior_event (struct execution_control_state *ecs)
      stack.  */
   if (ecs->ws.kind () == TARGET_WAITKIND_STOPPED
       && (ecs->ws.sig () == GDB_SIGNAL_ILL
-	  || ecs->ws.sig () == GDB_SIGNAL_SEGV
+	  || (ecs->ws.sig () == GDB_SIGNAL_SEGV
+	      && !(gdbarch_imprecise_pagefault_reporting
+		   (target_thread_architecture (ecs->event_thread->ptid))))
 	  || ecs->ws.sig () == GDB_SIGNAL_EMT))
     {
       struct regcache *regcache = get_thread_regcache (ecs->event_thread);
@@ -8432,7 +8443,7 @@ process_event_stop_test (struct execution_control_state *ecs)
      which includes things like the line number we are stepping away from.
      This means we will stop when we find a line table entry that is marked
      as is-statement, even if it matches the non-statement one we just
-     stepped into.   */
+     stepped into.  */
 
   ecs->event_thread->control.step_range_start = stop_pc_sal.pc;
   ecs->event_thread->control.step_range_end = stop_pc_sal.end;
@@ -9918,9 +9929,7 @@ signal_cache_update (int signo)
 int
 signal_stop_update (int signo, int state)
 {
-  int ret = signal_stop[signo];
-
-  signal_stop[signo] = state;
+  int ret = std::exchange (signal_stop[signo], state);
   signal_cache_update (signo);
   return ret;
 }
@@ -9928,9 +9937,7 @@ signal_stop_update (int signo, int state)
 int
 signal_print_update (int signo, int state)
 {
-  int ret = signal_print[signo];
-
-  signal_print[signo] = state;
+  int ret = std::exchange (signal_print[signo], state);
   signal_cache_update (signo);
   return ret;
 }
@@ -9938,9 +9945,7 @@ signal_print_update (int signo, int state)
 int
 signal_pass_update (int signo, int state)
 {
-  int ret = signal_program[signo];
-
-  signal_program[signo] = state;
+  int ret = std::exchange (signal_program[signo], state);
   signal_cache_update (signo);
   return ret;
 }
@@ -10753,7 +10758,7 @@ all signals cumulatively specified."));
 
   stop_command = add_cmd ("stop", class_obscure,
 			  not_just_help_class_command, _("\
-There is no `stop' command, but you can set a hook on `stop'.\n\
+There is no \"stop\" command, but you can set a hook on \"stop\".\n\
 This allows you to set a list of commands to be run each time execution\n\
 of the program stops."), &cmdlist);
 
@@ -10844,16 +10849,16 @@ leave it stopped or free to run as needed."),
   /* Update cached state.  */
   signal_cache_update (-1);
 
-  add_setshow_zinteger_cmd ("stop-on-solib-events", class_support,
-			    &stop_on_solib_events, _("\
+  add_setshow_boolean_cmd ("stop-on-solib-events", class_support,
+			   &stop_on_solib_events, _("\
 Set stopping for shared library events."), _("\
 Show stopping for shared library events."), _("\
-If nonzero, gdb will give control to the user when the dynamic linker\n\
+If on, gdb will give control to the user when the dynamic linker\n\
 notifies gdb of shared library events.  The most common event of interest\n\
 to the user would be loading/unloading of a new library."),
-			    set_stop_on_solib_events,
-			    show_stop_on_solib_events,
-			    &setlist, &showlist);
+			   set_stop_on_solib_events,
+			   show_stop_on_solib_events,
+			   &setlist, &showlist);
 
   add_setshow_enum_cmd ("follow-fork-mode", class_run,
 			follow_fork_mode_kind_names,

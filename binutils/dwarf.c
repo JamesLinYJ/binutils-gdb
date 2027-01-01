@@ -57,6 +57,12 @@
 #define DO_TYPES       0x2
 #define DO_GLOBAL_VARS 0x4
 
+/* bfd_printf allows use of C99 features such as the 'z' and 't' length
+   modifiers that may not be supported by the system printf.
+   bfd_printf supports a maximum of 9 arguments after the format string.  */
+#undef printf
+#define printf bfd_printf
+
 #define PRINT_SPACE(n) do { \
   int _i; \
   for (_i = 0; _i < (n); ++_i) \
@@ -692,11 +698,11 @@ fetch_indexed_string (uint64_t idx,
 
   if (index_section->start == NULL)
     return (dwo ? _("<no .debug_str_offsets.dwo section>")
-		: _("<no .debug_str_offsets section>"));
+	    : _("<no .debug_str_offsets section>"));
 
   if (str_section->start == NULL)
     return (dwo ? _("<no .debug_str.dwo section>")
-		: _("<no .debug_str section>"));
+	    : _("<no .debug_str section>"));
 
   if (_mul_overflow (idx, offset_size, &index_offset)
       || (this_set != NULL
@@ -1290,11 +1296,11 @@ get_location_expression (int die_tag,
 	case DW_OP_implicit_pointer:
 	case DW_OP_GNU_implicit_pointer:
 	  if (dwarf_version == -1)
-      return need_frame_base;
+	    return need_frame_base;
 	  else if (dwarf_version == 2)
-      SAFE_BYTE_GET_AND_INC (uvalue, data, pointer_size, end);
+	    SAFE_BYTE_GET_AND_INC (uvalue, data, pointer_size, end);
 	  else
-      SAFE_BYTE_GET_AND_INC (uvalue, data, offset_size, end);
+	    SAFE_BYTE_GET_AND_INC (uvalue, data, offset_size, end);
 	  break;
 	case DW_OP_entry_value:
 	case DW_OP_GNU_entry_value:
@@ -2643,31 +2649,31 @@ display_lang (uint64_t uvalue)
     case DW_LANG_Fortran03:		printf ("Fortran 03"); break;
     case DW_LANG_Fortran08:		printf ("Fortran 08"); break;
     case DW_LANG_RenderScript:		printf ("RenderScript"); break;
-    case DW_LANG_C17:                   printf ("C17"); break;
-    case DW_LANG_Fortran18:             printf ("Fortran 18"); break;
-    case DW_LANG_Ada2005:               printf ("Ada 2005"); break;
-    case DW_LANG_Ada2012:               printf ("Ada 2012"); break;
-    case DW_LANG_HIP:                   printf ("Hip"); break;
-    case DW_LANG_Assembly:              printf ("Assembler"); break;
-    case DW_LANG_C_sharp:               printf ("C Sharp"); break;
-    case DW_LANG_Mojo:                  printf ("Mojo"); break;
-    case DW_LANG_GLSL:                  printf ("GLSL"); break;
-    case DW_LANG_GLSL_ES:               printf ("GLSL_ES"); break;
-    case DW_LANG_HLSL:                  printf ("HLSL"); break;
-    case DW_LANG_OpenCL_CPP:            printf ("OpenCL C++"); break;
-    case DW_LANG_CPP_for_OpenCL:        printf ("C++ for OpenCL"); break;
-    case DW_LANG_SYCL:                  printf ("SYCL"); break;
-    case DW_LANG_C_plus_plus_17:        printf ("C++17"); break;
-    case DW_LANG_C_plus_plus_20:        printf ("C++20"); break;
+    case DW_LANG_C17:			printf ("C17"); break;
+    case DW_LANG_Fortran18:		printf ("Fortran 18"); break;
+    case DW_LANG_Ada2005:		printf ("Ada 2005"); break;
+    case DW_LANG_Ada2012:		printf ("Ada 2012"); break;
+    case DW_LANG_HIP:			printf ("Hip"); break;
+    case DW_LANG_Assembly:		printf ("Assembler"); break;
+    case DW_LANG_C_sharp:		printf ("C Sharp"); break;
+    case DW_LANG_Mojo:			printf ("Mojo"); break;
+    case DW_LANG_GLSL:			printf ("GLSL"); break;
+    case DW_LANG_GLSL_ES:		printf ("GLSL_ES"); break;
+    case DW_LANG_HLSL:			printf ("HLSL"); break;
+    case DW_LANG_OpenCL_CPP:		printf ("OpenCL C++"); break;
+    case DW_LANG_CPP_for_OpenCL:	printf ("C++ for OpenCL"); break;
+    case DW_LANG_SYCL:			printf ("SYCL"); break;
+    case DW_LANG_C_plus_plus_17:	printf ("C++17"); break;
+    case DW_LANG_C_plus_plus_20:	printf ("C++20"); break;
     case DW_LANG_C_plus_plus_23:	printf ("C++23"); break;
-    case DW_LANG_Odin:                  printf ("Odin"); break;
-    case DW_LANG_P4:                    printf ("P4"); break;
-    case DW_LANG_Metal:                 printf ("C23"); break;
-    case DW_LANG_C23:                   printf ("C23"); break;
-    case DW_LANG_Fortran23:             printf ("Fortran 23"); break;
-    case DW_LANG_Ruby:                  printf ("Ruby"); break;
-    case DW_LANG_Move:                  printf ("Move"); break;
-    case DW_LANG_Hylo:                  printf ("Hylo"); break;
+    case DW_LANG_Odin:			printf ("Odin"); break;
+    case DW_LANG_P4:			printf ("P4"); break;
+    case DW_LANG_Metal:			printf ("C23"); break;
+    case DW_LANG_C23:			printf ("C23"); break;
+    case DW_LANG_Fortran23:		printf ("Fortran 23"); break;
+    case DW_LANG_Ruby:			printf ("Ruby"); break;
+    case DW_LANG_Move:			printf ("Move"); break;
+    case DW_LANG_Hylo:			printf ("Hylo"); break;
 
       /* MIPS extension.  */
     case DW_LANG_Mips_Assembler:	printf ("MIPS assembler"); break;
@@ -2768,9 +2774,11 @@ display_enum (enum_constant *ec, int nb_tab)
 }
 
 static enum_constant *
-get_or_create_enum_constant (enum_type *et, uint64_t die_offset)
+get_or_create_enum_constant (uint64_t die_offset)
 {
-  assert (et != NULL);
+  enum_type *et = enum_type_list.tail;
+  if (et == NULL)
+    return NULL;
   if (et->enum_const_tail == NULL
       || et->enum_const_tail->die_offset != die_offset)
     {
@@ -2851,9 +2859,11 @@ display_subrange_type (subrange_type *st)
 }
 
 static subrange_type *
-get_or_create_subrange_type (tab_type *tt, uint64_t die_offset)
+get_or_create_subrange_type (uint64_t die_offset)
 {
-  assert (tt != NULL);
+  tab_type *tt = tab_type_list.tail;
+  if (tt == NULL)
+    return NULL;
   if (tt->subrange_tail == NULL
       || tt->subrange_tail->die_offset != die_offset)
     {
@@ -3183,8 +3193,8 @@ display_variable_type (generic_type gt,
 	{
 	  uint64_t origin = gt.die_type.variable_type->location_addr;
 	  uint64_t end = origin + gt.die_type.variable_type->total_size;
-	  printf ("%s @ 0x%08" PRIx64 " 0x%08"  PRIx64 "\n", gt.die_type.variable_type->name,
-		  origin, end);
+	  printf ("%s @ 0x%08" PRIx64 " 0x%08"  PRIx64 "\n",
+		  gt.die_type.variable_type->name, origin, end);
 	}
       display_variable_type (gt.die_type.variable_type->ptr_type, nb_tab + 1);
       break;
@@ -3195,7 +3205,7 @@ static variable_type *
 get_or_create_variable_type (uint64_t die_offset)
 {
   if (variable_type_list.tail == NULL
-    || variable_type_list.tail->die_offset != die_offset)
+      || variable_type_list.tail->die_offset != die_offset)
     {
       generic_type gt = { { .base_type = NULL }, NO_TYPE };
       variable_type *ret = xmalloc (sizeof (*ret));
@@ -3240,13 +3250,12 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	base_type *bt = get_or_create_base_type (die_offset);
 	if (dw_attr == DW_AT_byte_size)
 	  {
-	    assert (uvalue != NULL || svalue != NULL);
 	    if (uvalue != NULL)
 	      {
 		bt->size.usize = *uvalue;
 		bt->size_type = UNSIGNED_S;
 	      }
-	    else
+	    else if (svalue != NULL)
 	      {
 		bt->size.ssize = *svalue;
 		bt->size_type = SIGNED_S;
@@ -3254,11 +3263,10 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	  }
 	else if (dw_attr == DW_AT_name)
 	  {
-	    assert (uvalue != NULL || data != NULL);
 	    if (data != NULL)
-	      bt->name = (const char *) data;
+	      bt->name = data;
 	    else if (uvalue != NULL)
-	      bt->name = (const char *) fetch_indirect_string (*uvalue);
+	      bt->name = fetch_indirect_string (*uvalue);
 	  }
       }
       break;
@@ -3267,35 +3275,34 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	type_def *td = get_or_create_type_def (die_offset);
 	if (dw_attr == DW_AT_type)
 	  {
-	    assert (uvalue != NULL);
-	    td->ptr_die_offset = *uvalue;
+	    if (uvalue != NULL)
+	      td->ptr_die_offset = *uvalue;
 	  }
 	else if (dw_attr == DW_AT_name)
 	  {
-	    assert (uvalue != NULL || data != NULL);
 	    if (data != NULL)
-	      td->name = (const char *) data;
+	      td->name = data;
 	    else if (uvalue != NULL)
-	      td->name = (const char *) fetch_indirect_string (*uvalue);
+	      td->name = fetch_indirect_string (*uvalue);
 	  }
       }
       break;
     case DW_TAG_enumerator:
       {
-	enum_constant *ec = get_or_create_enum_constant (enum_type_list.tail,
-							 die_offset);
+	enum_constant *ec = get_or_create_enum_constant (die_offset);
+	if (ec == NULL)
+	  break;
 	if (dw_attr == DW_AT_name)
 	  {
-	    assert (data != NULL || uvalue != NULL);
 	    if (data != NULL)
-	      ec->name = (const char *) data;
+	      ec->name = data;
 	    else if (uvalue != NULL)
-	      ec->name = (const char *) fetch_indirect_string (*uvalue);
+	      ec->name = fetch_indirect_string (*uvalue);
 	  }
 	else if (dw_attr == DW_AT_const_value)
 	  {
-	    assert (uvalue != NULL);
-	    ec->value = *uvalue;
+	    if (uvalue != NULL)
+	      ec->value = *uvalue;
 	  }
       }
       break;
@@ -3304,21 +3311,19 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	enum_type *et = get_or_create_enum_type (die_offset);
 	if (dw_attr == DW_AT_name)
 	  {
-	    assert (uvalue != NULL || data != NULL);
 	    if (data != NULL)
-	      et->name = (const char *) data;
+	      et->name = data;
 	    else if (uvalue != NULL)
-	      et->name = (const char *) fetch_indirect_string (*uvalue);
+	      et->name = fetch_indirect_string (*uvalue);
 	  }
 	else if (dw_attr == DW_AT_byte_size)
 	  {
-	    assert (uvalue != NULL || svalue != NULL);
 	    if (uvalue != NULL)
 	      {
 		et->size.usize = *uvalue;
 		et->size_type = UNSIGNED_S;
 	      }
-	    else
+	    else if (svalue != NULL)
 	      {
 		et->size.ssize = *svalue;
 		et->size_type = SIGNED_S;
@@ -3328,48 +3333,42 @@ insert_element_in_list (enum dwarf_tag dw_tag,
       break;
     case DW_TAG_subrange_type:
       {
-	subrange_type *st = get_or_create_subrange_type (tab_type_list.tail,
-							 die_offset);
-	if (dw_attr == DW_AT_upper_bound || dw_attr == DW_AT_count)
+	subrange_type *st = get_or_create_subrange_type (die_offset);
+	if (st == NULL)
+	  break;
+	if (dw_attr == DW_AT_upper_bound)
 	  {
-	    assert (uvalue != NULL || svalue != NULL);
-	    if (dw_attr == DW_AT_upper_bound)
+	    if (uvalue != NULL)
 	      {
-		if (uvalue != NULL)
-		  {
-		    st->size.usize = *uvalue + 1;
-		    st->size_type = UNSIGNED_S;
-		  }
-		else
-		  {
-		    st->size.ssize = *svalue + 1;
-		    st->size_type = SIGNED_S;
-		  }
+		st->size.usize = *uvalue + 1;
+		st->size_type = UNSIGNED_S;
 	      }
-	    else if (dw_attr == DW_AT_count)
+	    else if (svalue != NULL)
 	      {
-		if (uvalue != NULL)
-		  {
-		    st->size.usize = *uvalue;
-		    st->size_type = UNSIGNED_S;
-		  }
-		else
-		  {
-		    st->size.ssize = *svalue;
-		    st->size_type = SIGNED_S;
-		  }
+		st->size.ssize = *svalue + 1;
+		st->size_type = SIGNED_S;
 	      }
-	}
+	  }
+	else if (dw_attr == DW_AT_count)
+	  {
+	    if (uvalue != NULL)
+	      {
+		st->size.usize = *uvalue;
+		st->size_type = UNSIGNED_S;
+	      }
+	    else if (svalue != NULL)
+	      {
+		st->size.ssize = *svalue;
+		st->size_type = SIGNED_S;
+	      }
+	  }
       }
       break;
     case DW_TAG_array_type:
       {
 	tab_type *tt = get_or_create_tab_type (die_offset);
-	if (dw_attr == DW_AT_type)
-	  {
-	    assert (uvalue != NULL);
-	    tt->ptr_die_offset = *uvalue;
-	  }
+	if (dw_attr == DW_AT_type && uvalue != NULL)
+	  tt->ptr_die_offset = *uvalue;
       }
       break;
     case DW_TAG_member:
@@ -3384,20 +3383,18 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 
 	if (dw_attr == DW_AT_name)
 	  {
-	    assert (uvalue != NULL || data != NULL);
 	    if (data != NULL)
-	      mt->name = (const char *) data;
+	      mt->name = data;
 	    else if (uvalue != NULL)
-	      mt->name = (const char *) fetch_indirect_string (*uvalue);
+	      mt->name = fetch_indirect_string (*uvalue);
 	  }
 	else if (dw_attr == DW_AT_type)
 	  {
-	    assert (uvalue != NULL);
-	    mt->ptr_die_offset = *uvalue;
+	    if (uvalue != NULL)
+	      mt->ptr_die_offset = *uvalue;
 	  }
 	else if (dw_attr == DW_AT_data_member_location)
 	  {
-	    assert (svalue != NULL || uvalue != NULL);
 	    if (svalue != NULL)
 	      mt->member_offset = *svalue;
 	    else if (uvalue != NULL)
@@ -3418,21 +3415,19 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	  }
 	if (dw_attr == DW_AT_name)
 	  {
-	    assert (uvalue != NULL || data != NULL);
 	    if (data != NULL)
-	      mp->name = (const char *) data;
+	      mp->name = data;
 	    else if (uvalue != NULL)
-	      mp->name = (const char *) fetch_indirect_string (*uvalue);
+	      mp->name = fetch_indirect_string (*uvalue);
 	  }
 	else if (dw_attr == DW_AT_byte_size)
 	  {
-	    assert (uvalue != NULL || svalue != NULL);
-	   if (uvalue != NULL)
+	    if (uvalue != NULL)
 	      {
 		mp->size.usize = *uvalue;
 		mp->size_type = UNSIGNED_S;
 	      }
-	    else
+	    else if (svalue != NULL)
 	      {
 		mp->size.ssize = *svalue;
 		mp->size_type = SIGNED_S;
@@ -3447,18 +3442,17 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	type_ptr* pt = get_or_create_type_ptr (die_offset);
 	if (dw_attr == DW_AT_type)
 	  {
-	    assert (uvalue != NULL);
-	    pt->ptr_die_offset = *uvalue;
+	    if (uvalue != NULL)
+	      pt->ptr_die_offset = *uvalue;
 	  }
 	if (dw_attr == DW_AT_byte_size)
 	  {
-	    assert (uvalue != NULL || svalue != NULL);
 	    if (uvalue != NULL)
 	      {
 		pt->size.usize = *uvalue;
 		pt->size_type = UNSIGNED_S;
 	      }
-	    else
+	    else if (svalue != NULL)
 	      {
 		pt->size.ssize = *svalue;
 		pt->size_type = SIGNED_S;
@@ -3482,8 +3476,8 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	  }
 	if (dw_attr == DW_AT_type)
 	  {
-	    assert (uvalue != NULL);
-	    tr->ptr_die_offset = *uvalue;
+	    if (uvalue != NULL)
+	      tr->ptr_die_offset = *uvalue;
 	  }
       }
       break;
@@ -3492,22 +3486,20 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	variable_type *vt = get_or_create_variable_type (die_offset);
 	if (dw_attr == DW_AT_name)
 	  {
-	    assert (uvalue != NULL || data != NULL);
 	    if (data != NULL)
-	      vt->name = (const char *) data;
+	      vt->name = data;
 	    else if (uvalue != NULL)
-	      vt->name = (const char *) fetch_indirect_string (*uvalue);
+	      vt->name = fetch_indirect_string (*uvalue);
 	  }
 	else if (dw_attr == DW_AT_type)
 	  {
-	    assert (uvalue != NULL);
-	    if (!vt->is_specification && !vt->is_abstract_origin)
+	    if (uvalue != NULL
+		&& !vt->is_specification && !vt->is_abstract_origin)
 	      vt->ptr_die_offset = *uvalue;
 	  }
 	else if (dw_attr == DW_AT_specification)
 	  {
-	    assert (uvalue != NULL);
-	    if (!vt->is_abstract_origin)
+	    if (uvalue != NULL && !vt->is_abstract_origin)
 	      {
 		vt->ptr_die_offset = *uvalue;
 		vt->is_specification = true;
@@ -3515,8 +3507,7 @@ insert_element_in_list (enum dwarf_tag dw_tag,
 	  }
 	else if (dw_attr == DW_AT_abstract_origin)
 	  {
-	    assert (uvalue != NULL);
-	    if (!vt->is_specification)
+	    if (uvalue != NULL && !vt->is_specification)
 	      {
 		vt->ptr_die_offset = *uvalue;
 		vt->is_abstract_origin = true;
@@ -3694,7 +3685,7 @@ read_and_display_attr_value (unsigned long attribute,
 	printf ("%c<%#" PRIx64 ">", delimiter, uvalue);
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       &uvalue, NULL, NULL, is_union);
+				&uvalue, NULL, NULL, is_union);
       break;
 
     case DW_FORM_GNU_ref_alt:
@@ -3708,7 +3699,7 @@ read_and_display_attr_value (unsigned long attribute,
 	}
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       &uvalue, NULL, NULL, is_union);
+				&uvalue, NULL, NULL, is_union);
       /* FIXME: Follow the reference...  */
       break;
 
@@ -3723,7 +3714,7 @@ read_and_display_attr_value (unsigned long attribute,
 	  printf ("%c<%#" PRIx64 ">", delimiter, utmp);
 	if (do_var_map)
 	  insert_element_in_list (die_tag, attribute, die_offset,
-				 &utmp, NULL, NULL, is_union);
+				  &utmp, NULL, NULL, is_union);
       }
       break;
 
@@ -3734,7 +3725,7 @@ read_and_display_attr_value (unsigned long attribute,
 	printf ("%c%#" PRIx64, delimiter, uvalue);
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       &uvalue, NULL, NULL, is_union);
+				&uvalue, NULL, NULL, is_union);
       break;
 
     case DW_FORM_flag_present:
@@ -3746,7 +3737,7 @@ read_and_display_attr_value (unsigned long attribute,
 	printf ("%c%" PRId64, delimiter, uvalue);
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       &uvalue, NULL, NULL, is_union);
+				&uvalue, NULL, NULL, is_union);
       break;
 
     case DW_FORM_udata:
@@ -3754,7 +3745,7 @@ read_and_display_attr_value (unsigned long attribute,
 	printf ("%c%" PRIu64, delimiter, uvalue);
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       &uvalue, NULL, NULL, is_union);
+				&uvalue, NULL, NULL, is_union);
       break;
 
     case DW_FORM_implicit_const:
@@ -3762,7 +3753,7 @@ read_and_display_attr_value (unsigned long attribute,
 	printf ("%c%" PRId64, delimiter, implicit_const);
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       NULL, &implicit_const, NULL, is_union);
+				NULL, &implicit_const, NULL, is_union);
       break;
 
     case DW_FORM_ref_sup8:
@@ -3775,7 +3766,7 @@ read_and_display_attr_value (unsigned long attribute,
 	    utmp += cu_offset;
 	  if (do_var_map)
 	    insert_element_in_list (die_tag, attribute, die_offset,
-				   &utmp, NULL, NULL, is_union);
+				    &utmp, NULL, NULL, is_union);
 	  else
 	    printf ("%c%#" PRIx64, delimiter, utmp);
 	}
@@ -3793,10 +3784,10 @@ read_and_display_attr_value (unsigned long attribute,
 	{
 	  if (uvalue_hi == 0)
 	    insert_element_in_list (die_tag, attribute, die_offset,
-				   &uvalue, NULL, NULL, is_union);
+				    &uvalue, NULL, NULL, is_union);
 	  else
 	    insert_element_in_list (die_tag, attribute, die_offset,
-				   &uvalue_hi, NULL, NULL, is_union);
+				    &uvalue_hi, NULL, NULL, is_union);
 	}
       break;
 
@@ -3805,8 +3796,8 @@ read_and_display_attr_value (unsigned long attribute,
 	printf ("%c%.*s", delimiter, (int) (end - data), data);
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       NULL, NULL, (const char *) data,
-			       is_union);
+				NULL, NULL, (const char *) data,
+				is_union);
       data += strnlen ((char *) data, end - data);
       if (data < end)
 	data++;
@@ -3862,8 +3853,8 @@ read_and_display_attr_value (unsigned long attribute,
 	}
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       NULL, NULL, (const char *)
-			       fetch_indirect_string (uvalue), is_union);
+				NULL, NULL, (const char *)
+				fetch_indirect_string (uvalue), is_union);
       break;
 
     case DW_FORM_line_strp:
@@ -3879,8 +3870,8 @@ read_and_display_attr_value (unsigned long attribute,
 	}
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       NULL, NULL, (const char *)
-			       fetch_indirect_line_string (uvalue), is_union);
+				NULL, NULL, (const char *)
+				fetch_indirect_line_string (uvalue), is_union);
       break;
 
     case DW_FORM_GNU_str_index:
@@ -3905,7 +3896,7 @@ read_and_display_attr_value (unsigned long attribute,
 		    delimiter, uvalue, strng);
 	  if (do_var_map)
 	    insert_element_in_list (die_tag, attribute, die_offset,
-				   NULL, NULL, strng, is_union);
+				    NULL, NULL, strng, is_union);
 	}
       break;
 
@@ -3922,8 +3913,8 @@ read_and_display_attr_value (unsigned long attribute,
 	}
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       NULL, NULL, fetch_alt_indirect_string (uvalue),
-			       is_union);
+				NULL, NULL, fetch_alt_indirect_string (uvalue),
+				is_union);
       break;
 
     case DW_FORM_indirect:
@@ -3936,7 +3927,7 @@ read_and_display_attr_value (unsigned long attribute,
 		uvalue);
       if (do_var_map)
 	insert_element_in_list (die_tag, attribute, die_offset,
-			       &uvalue, NULL, NULL, is_union);
+				&uvalue, NULL, NULL, is_union);
       break;
 
     case DW_FORM_GNU_addr_index:
@@ -3974,10 +3965,10 @@ read_and_display_attr_value (unsigned long attribute,
 		{
 		  /* We want to compute:
 		       idx = fetch_indexed_value (uvalue, loclists,
-		                             debug_info_p->loclists_base);
+						  debug_info_p->loclists_base);
 		       idx += debug_info_p->loclists_base;
-		      Fortunately we already have that sum cached in the
-		      loc_offsets array.  */
+		     Fortunately we already have that sum cached in the
+		     loc_offsets array.  */
 		  if (uvalue < debug_info_p->num_loc_offsets)
 		    idx = debug_info_p->loc_offsets [uvalue];
 		  else
@@ -4017,7 +4008,7 @@ read_and_display_attr_value (unsigned long attribute,
 		      delimiter, uvalue, idx);
 	      if (do_var_map)
 		insert_element_in_list (die_tag, attribute, die_offset,
-				       &uvalue, NULL, NULL, is_union);
+					&uvalue, NULL, NULL, is_union);
 	    }
 	}
       break;
@@ -4029,7 +4020,7 @@ read_and_display_attr_value (unsigned long attribute,
 	  printf ("%c<%#" PRIx64 ">", delimiter, utmp);
 	if (do_var_map)
 	  insert_element_in_list (die_tag, attribute, die_offset,
-				 &utmp, NULL, NULL, is_union);
+				  &utmp, NULL, NULL, is_union);
       }
       break;
 
@@ -4063,9 +4054,9 @@ read_and_display_attr_value (unsigned long attribute,
 	  debug_info_p->loclists_base = uvalue;
 	  break;
 
- 	case DW_AT_rnglists_base:
+	case DW_AT_rnglists_base:
 	  /* Assignment to debug_info_p->rnglists_base is now elsewhere.  */
- 	  break;
+	  break;
 
 	case DW_AT_str_offsets_base:
 	  if (debug_info_p->str_offsets_base)
@@ -4344,15 +4335,15 @@ read_and_display_attr_value (unsigned long attribute,
 	case DW_AT_rank:
 	  if (block_start)
 	    get_location_expression (die_tag,
-	      attribute,
-	      block_start,
-	      pointer_size,
-	      offset_size,
-	      dwarf_version,
-	      die_offset,
-	      uvalue,
-	      cu_offset,
-	      section);
+				     attribute,
+				     block_start,
+				     pointer_size,
+				     offset_size,
+				     dwarf_version,
+				     die_offset,
+				     uvalue,
+				     cu_offset,
+				     section);
 	  break;
 	case DW_AT_data_bit_offset:
 	case DW_AT_byte_size:
@@ -4362,15 +4353,15 @@ read_and_display_attr_value (unsigned long attribute,
 	case DW_AT_bit_stride:
 	  if (form == DW_FORM_exprloc)
 	    get_location_expression (die_tag,
-	      attribute,
-	      block_start,
-	      pointer_size,
-	      offset_size,
-	      dwarf_version,
-	      die_offset,
-	      uvalue,
-	      cu_offset,
-	      section);
+				     attribute,
+				     block_start,
+				     pointer_size,
+				     offset_size,
+				     dwarf_version,
+				     die_offset,
+				     uvalue,
+				     cu_offset,
+				     section);
 	  break;
 	default:
 	  break;
@@ -4914,7 +4905,7 @@ skip_attribute (unsigned long    form,
       return data;
     case DW_FORM_indirect:
       while (form == DW_FORM_indirect)
-        READ_ULEB (form, data, end);
+	READ_ULEB (form, data, end);
       return skip_attribute (form, data, end, pointer_size, offset_size,
 			     dwarf_version);
 
@@ -5282,7 +5273,7 @@ process_debug_info (struct dwarf_section * section,
 	}
 
       if (((do_flags & DO_LOC) || do_debug_loc
-	  || do_debug_ranges || do_debug_info)
+	   || do_debug_ranges || do_debug_info)
 	  && num_debug_info_entries == 0
 	  && alloc_num_debug_info_entries > unit
 	  && !(do_flags & DO_TYPES))
@@ -6097,7 +6088,8 @@ display_debug_lines_raw (struct dwarf_section *  section,
 
 		  while (data < end && *data != 0)
 		    {
-		      printf ("  %d\t%.*s\n", ++last_dir_entry, (int) (end - data), data);
+		      printf ("  %d\t%.*s\n", ++last_dir_entry,
+			      (int) (end - data), data);
 
 		      data += strnlen ((char *) data, end - data);
 		      if (data < end)
@@ -6195,9 +6187,9 @@ display_debug_lines_raw (struct dwarf_section *  section,
 		  else
 		    {
 		      unsigned addrdelta
-			= ((state_machine_regs.op_index + uladv)
+			= (((state_machine_regs.op_index + uladv)
 			    / linfo.li_max_ops_per_insn)
-			* linfo.li_min_insn_length;
+			   * linfo.li_min_insn_length);
 
 		      state_machine_regs.address += addrdelta;
 		      state_machine_regs.op_index
@@ -6444,7 +6436,7 @@ display_debug_lines_decoded (struct dwarf_section *  section,
 
 	  if ((hdrptr = read_debug_line_header (section, data, end, & linfo,
 						& end_of_sequence)) == NULL)
-	      return 0;
+	    return 0;
 
 	  /* PR 17531: file: 0522b371.  */
 	  if (linfo.li_line_range == 0)
@@ -6870,24 +6862,32 @@ display_debug_lines_decoded (struct dwarf_section *  section,
 		      state_machine_regs.view = 0;
 		      break;
 		    case DW_LNE_define_file:
-		      file_table = (File_Entry *) xrealloc
-			(file_table, (n_files + 1) * sizeof (File_Entry));
+		      {
+			unsigned char *name_end = memchr
+			  (op_code_data, '\0', op_code_end - op_code_data);
 
-		      ++state_machine_regs.last_file_entry;
-		      /* Source file name.  */
-		      file_table[n_files].name = (char *) op_code_data;
-		      op_code_data += strlen ((char *) op_code_data) + 1;
-		      /* Directory index.  */
-		      READ_ULEB (file_table[n_files].directory_index,
-				 op_code_data, op_code_end);
-		      /* Last modification time.  */
-		      READ_ULEB (file_table[n_files].modification_date,
-				 op_code_data, op_code_end);
-		      /* File length.  */
-		      READ_ULEB (file_table[n_files].length,
-				 op_code_data, op_code_end);
-		      n_files++;
-		      break;
+			if (name_end == NULL)
+			  {
+			    warn (_("DW_LNE_define_file: unterminated file name\n"));
+			    break;
+			  }
+
+			file_table = xrealloc
+			  (file_table, (n_files + 1) * sizeof (*file_table));
+
+			++state_machine_regs.last_file_entry;
+			file_table[n_files].name = (char *) op_code_data;
+			op_code_data = name_end + 1;
+
+			READ_ULEB (file_table[n_files].directory_index,
+				   op_code_data, op_code_end);
+			READ_ULEB (file_table[n_files].modification_date,
+				   op_code_data, op_code_end);
+			READ_ULEB (file_table[n_files].length,
+				   op_code_data, op_code_end);
+			n_files++;
+			break;
+		      }
 
 		    case DW_LNE_set_discriminator:
 		    case DW_LNE_HP_set_sequence:
@@ -9793,14 +9793,12 @@ display_debug_ranges (struct dwarf_section *section,
       last_start = next;
 
       if (is_rnglists)
-	last_end
-	  = display_debug_rnglists_list
-	      (start, finish, pointer_size, offset, base_address,
-	       debug_info_p->addr_base);
+	last_end = display_debug_rnglists_list (start, finish, pointer_size,
+						offset, base_address,
+						debug_info_p->addr_base);
       else
-	last_end
-	  = display_debug_ranges_list
-	      (start, finish, pointer_size, offset, base_address);
+	last_end = display_debug_ranges_list (start, finish, pointer_size,
+					      offset, base_address);
     }
 
   /* Display trailing empty (or unreferenced) compile units, if any.  */
@@ -10070,24 +10068,24 @@ init_dwarf_regnames_s390 (void)
 
 static const char *const dwarf_regnames_riscv[] =
 {
- "zero", "ra",   "sp",   "gp",  "tp",  "t0",  "t1",  "t2",  /*   0 -   7 */
- "s0",   "s1",   "a0",   "a1",  "a2",  "a3",  "a4",  "a5",  /*   8 -  15 */
- "a6",   "a7",   "s2",   "s3",  "s4",  "s5",  "s6",  "s7",  /*  16 -  23 */
- "s8",   "s9",   "s10",  "s11", "t3",  "t4",  "t5",  "t6",  /*  24 -  31 */
- "ft0",  "ft1",  "ft2",  "ft3", "ft4", "ft5", "ft6", "ft7", /*  32 -  39 */
- "fs0",  "fs1",                                             /*  40 -  41 */
- "fa0",  "fa1",  "fa2",  "fa3", "fa4", "fa5", "fa6", "fa7", /*  42 -  49 */
- "fs2",  "fs3",  "fs4",  "fs5", "fs6", "fs7", "fs8", "fs9", /*  50 -  57 */
- "fs10", "fs11",                                            /*  58 -  59 */
- "ft8",  "ft9",  "ft10", "ft11",                            /*  60 -  63 */
- NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,     /*  64 -  71 */
- NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,     /*  72 -  79 */
- NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,     /*  80 -  87 */
- NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,     /*  88 -  95 */
- "v0",  "v1",  "v2",  "v3",  "v4",  "v5",  "v6",  "v7",     /*  96 - 103 */
- "v8",  "v9",  "v10", "v11", "v12", "v13", "v14", "v15",    /* 104 - 111 */
- "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",    /* 112 - 119 */
- "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",    /* 120 - 127 */
+  "zero", "ra",   "sp",   "gp",  "tp",  "t0",  "t1",  "t2",  /*   0 -   7 */
+  "s0",   "s1",   "a0",   "a1",  "a2",  "a3",  "a4",  "a5",  /*   8 -  15 */
+  "a6",   "a7",   "s2",   "s3",  "s4",  "s5",  "s6",  "s7",  /*  16 -  23 */
+  "s8",   "s9",   "s10",  "s11", "t3",  "t4",  "t5",  "t6",  /*  24 -  31 */
+  "ft0",  "ft1",  "ft2",  "ft3", "ft4", "ft5", "ft6", "ft7", /*  32 -  39 */
+  "fs0",  "fs1",                                             /*  40 -  41 */
+  "fa0",  "fa1",  "fa2",  "fa3", "fa4", "fa5", "fa6", "fa7", /*  42 -  49 */
+  "fs2",  "fs3",  "fs4",  "fs5", "fs6", "fs7", "fs8", "fs9", /*  50 -  57 */
+  "fs10", "fs11",                                            /*  58 -  59 */
+  "ft8",  "ft9",  "ft10", "ft11",                            /*  60 -  63 */
+  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,     /*  64 -  71 */
+  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,     /*  72 -  79 */
+  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,     /*  80 -  87 */
+  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,     /*  88 -  95 */
+  "v0",  "v1",  "v2",  "v3",  "v4",  "v5",  "v6",  "v7",     /*  96 - 103 */
+  "v8",  "v9",  "v10", "v11", "v12", "v13", "v14", "v15",    /* 104 - 111 */
+  "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",    /* 112 - 119 */
+  "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",    /* 120 - 127 */
 };
 
 /* A RISC-V replacement for REGNAME_INTERNAL_BY_TABLE_ONLY which handles
@@ -10108,7 +10106,7 @@ regname_internal_riscv (unsigned int regno)
 	 document.  */
       switch (regno)
 	{
-#define DECLARE_CSR(NAME,VALUE,CLASS,DEFINE_VER,ABORT_VER) \
+#define DECLARE_CSR(NAME,VALUE,CLASS) \
   case VALUE + 4096: name = #NAME; break;
 #include "opcode/riscv-opc.h"
 #undef DECLARE_CSR
@@ -10804,9 +10802,11 @@ display_eh_frame_hdr (struct dwarf_section *section,
       /* This format is intended to be compatible with the output of eu-readelf's -e option.  */
       printf ("  %#" PRIx64 " (offset: %#" PRIx64 ") -> %#" PRIx64 " fde=[ %5" PRIx64 "]\n",
 	      location,
-	      encoded_eh_offset (table_enc, section, row_start - section->start, location),
+	      encoded_eh_offset (table_enc, section, row_start - section->start,
+				 location),
 	      address,
-	      encoded_eh_offset (table_enc, section, row_start - section->start, address) - offset_eh_frame_ptr);
+	      encoded_eh_offset (table_enc, section, row_start - section->start,
+				 address) - offset_eh_frame_ptr);
     }
 
   printf ("\n");
@@ -11596,7 +11596,8 @@ display_debug_frames (struct dwarf_section *section,
 	      READ_ULEB (fc->cfa_offset, start, block_end);
 	      fc->cfa_ofs_signed_p = false;
 	      if (! do_debug_frames_interp)
-		printf ("  DW_CFA_def_cfa_offset: %" PRIu64 "\n", fc->cfa_offset);
+		printf ("  DW_CFA_def_cfa_offset: %" PRIu64 "\n",
+			fc->cfa_offset);
 	      break;
 
 	    case DW_CFA_nop:
@@ -12265,7 +12266,7 @@ display_debug_links (struct dwarf_section *  section,
       (padding)   If needed to reach a 4 byte boundary.
       (uint32_t)  CRC32 value.
 
-    The .gnu_debugaltlink section is formatted as:
+     The .gnu_debugaltlink section is formatted as:
       (c-string)  Filename.
       (binary)    Build-ID.  */
 
@@ -13036,9 +13037,8 @@ xcmalloc (uint64_t nmemb, size_t size)
   /* Check for overflow.  */
   if (nmemb >= ~(size_t) 0 / size)
     {
-      fprintf (stderr,
-	       _("Attempt to allocate an array with an excessive number of elements: %#" PRIx64 "\n"),
-	       nmemb);
+      error (_("Attempt to allocate an array with an excessive number of elements: %#" PRIx64 "\n"),
+	     nmemb);
       xexit (1);
     }
 
@@ -13549,7 +13549,8 @@ load_separate_debug_info (const char *            main_filename,
      files that would also match.  */
 
   if (do_debug_links)
-    printf (_("\n%s: Found separate debug info file: %s\n"), main_filename, debug_filename);
+    printf (_("\n%s: Found separate debug info file: %s\n"),
+	    main_filename, debug_filename);
 
   add_separate_debug_file (debug_filename, debug_handle);
 
@@ -13586,7 +13587,8 @@ load_dwo_file (const char * main_filename, const char * name, const char * dir, 
 
   /* FIXME: We should check the dwo_id.  */
 
-  printf (_("%s: Found separate debug object file: %s\n\n"), main_filename, separate_filename);
+  printf (_("%s: Found separate debug object file: %s\n\n"),
+	  main_filename, separate_filename);
 
   add_separate_debug_file (separate_filename, separate_handle);
   /* Note - separate_filename will be freed in free_debug_memory().  */
@@ -13633,11 +13635,11 @@ load_build_id_debug_file (const char * main_filename ATTRIBUTE_UNUSED, void * ma
      just use hard coded offsets instead:
 
        Field  Bytes    Contents
-	NSize  0...3   4
-	DSize  4...7   8+
-	Type   8..11   3  (NT_GNU_BUILD_ID)
-	Name   12.15   GNU\0
-	Data   16....   */
+       NSize  0...3   4
+       DSize  4...7   8+
+       Type   8..11   3  (NT_GNU_BUILD_ID)
+       Name   12.15   GNU\0
+       Data   16....   */
 
   /* FIXME: Check the name size, name and type fields.  */
 
@@ -13744,7 +13746,8 @@ load_debug_sup_file (const char * main_filename, void * file)
       return;
     }
 
-  printf (_("%s: Found supplementary debug file: %s\n\n"), main_filename, filename);
+  printf (_("%s: Found supplementary debug file: %s\n\n"),
+	  main_filename, filename);
 
   /* FIXME: Compare the checksums, if present.  */
   add_separate_debug_file (filename, handle);
@@ -14149,12 +14152,12 @@ struct dwarf_section_display debug_displays[] =
   { { ".debug_line_str",    ".zdebug_line_str",	     "",	 NO_ABBREVS },	    display_debug_str,	    &do_debug_str,	false },
   { { ".debug_loc",	    ".zdebug_loc",	     ".dwloc",	 NO_ABBREVS },	    display_debug_loc,	    &do_debug_loc,	true },
   { { ".debug_loclists",    ".zdebug_loclists",	     "",	 NO_ABBREVS },	    display_debug_loc,	    &do_debug_loc,	true },
-  { { ".debug_loclists.dwo", ".zdebug_loclists.dwo", "",         NO_ABBREVS },      display_debug_loc,      &do_debug_loc,      true },
+  { { ".debug_loclists.dwo", ".zdebug_loclists.dwo", "",	 NO_ABBREVS },      display_debug_loc,      &do_debug_loc,      true },
   { { ".debug_pubtypes",    ".zdebug_pubtypes",	     ".dwpbtyp", NO_ABBREVS },	    display_debug_pubnames, &do_debug_pubtypes, false },
   { { ".debug_gnu_pubtypes", ".zdebug_gnu_pubtypes", "",	 NO_ABBREVS },	    display_debug_gnu_pubnames, &do_debug_pubtypes, false },
   { { ".debug_ranges",	    ".zdebug_ranges",	     ".dwrnges", NO_ABBREVS },	    display_debug_ranges,   &do_debug_ranges,	true },
   { { ".debug_rnglists",    ".zdebug_rnglists",	     "",	 NO_ABBREVS },	    display_debug_ranges,   &do_debug_ranges,	true },
-  { { ".debug_rnglists.dwo", ".zdebug_rnglists.dwo", "",         NO_ABBREVS },      display_debug_ranges,   &do_debug_ranges,   true },
+  { { ".debug_rnglists.dwo", ".zdebug_rnglists.dwo", "",	 NO_ABBREVS },      display_debug_ranges,   &do_debug_ranges,   true },
   { { ".debug_static_func", ".zdebug_static_func",   "",	 NO_ABBREVS },	    display_debug_not_supported, NULL,		false },
   { { ".debug_static_vars", ".zdebug_static_vars",   "",	 NO_ABBREVS },	    display_debug_not_supported, NULL,		false },
   { { ".debug_types",	    ".zdebug_types",	     "",	 ABBREV (abbrev) }, display_debug_types,    &do_debug_info,	true },
@@ -14185,7 +14188,7 @@ struct dwarf_section_display debug_displays[] =
      and this might be in *addition* to a .debug_str section already present
      in the main file.	Hence we need to have two entries for .debug_str.  */
   { { ".debug_str",	    ".zdebug_str",	     "",	 NO_ABBREVS },	    display_debug_str,	    &do_debug_str,	false },
-  { { ".note.gnu.build-id", "",                      "",	 NO_ABBREVS },	    display_debug_not_supported, NULL,		false },
+  { { ".note.gnu.build-id", "",			     "",	 NO_ABBREVS },	    display_debug_not_supported, NULL,		false },
   { { ".debug_info",	    ".zdebug_info",	     ".dwinfo",	 ABBREV (abbrev)},  display_variable_mapping_info, &do_debug_info, true }
 };
 
@@ -14479,8 +14482,8 @@ compute_variable_total_size (generic_type src_die)
     case TYPE_REF:
       return compute_variable_total_size (src_die.die_type.type_ref->ptr_type);
     case VARIABLE_TYPE:
-      return compute_variable_total_size (
-	src_die.die_type.variable_type->ptr_type);
+      return compute_variable_total_size
+	(src_die.die_type.variable_type->ptr_type);
     }
   return size;
 }
@@ -14502,7 +14505,7 @@ resolve_and_display_variable_info (void)
   variable_type *i_vt = variable_type_list.head;
   while (i_vt != NULL)
     {
-     generic_type generic_vt = { { .variable_type = i_vt }, VARIABLE_TYPE };
+      generic_type generic_vt = { { .variable_type = i_vt }, VARIABLE_TYPE };
       if (i_vt->has_location_addr
 	  && link_variable_information (generic_vt, i_vt->ptr_die_offset))
 	{
@@ -14667,14 +14670,35 @@ free_variable_type (variable_type *vt)
 void
 free_mapping_info_struct (void)
 {
+  /* The lists are reused for the next .debug_info section or file, so need
+     clearing.  */
   free_base_type (base_type_list.head);
+  base_type_list.head = base_type_list.tail = NULL;
+
   free_type_def (type_def_list.head);
+  type_def_list.head = type_def_list.tail = NULL;
+
   free_enum_type (enum_type_list.head);
+  enum_type_list.head = enum_type_list.tail = NULL;
+
   free_tab_type (tab_type_list.head);
+  tab_type_list.head = tab_type_list.tail = NULL;
+
   free_member_parent (struct_type_list.head);
+  struct_type_list.head = struct_type_list.tail = NULL;
+
   free_member_parent (union_type_list.head);
+  union_type_list.head = union_type_list.tail = NULL;
+
   free_type_ptr (ptr_type_list.head);
+  ptr_type_list.head = ptr_type_list.tail = NULL;
+
   free_type_ref (const_type_list.head);
+  const_type_list.head = const_type_list.tail = NULL;
+
   free_type_ref (volatile_type_list.head);
+  volatile_type_list.head = volatile_type_list.tail = NULL;
+
   free_variable_type (variable_type_list.head);
+  variable_type_list.head = variable_type_list.tail = NULL;
 }

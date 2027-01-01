@@ -101,12 +101,11 @@ public:
 				      CORE_ADDR load_module_addr,
 				      CORE_ADDR offset) override;
   const char *extra_thread_info (struct thread_info *) override;
-  ptid_t get_ada_task_ptid (long lwp, ULONGEST thread) override;
 
   thread_info *thread_handle_to_thread_info (const gdb_byte *thread_handle,
 					     int handle_len,
 					     inferior *inf) override;
-  gdb::array_view<const gdb_byte> thread_info_to_thread_handle (struct thread_info *) override;
+  gdb::span<const gdb_byte> thread_info_to_thread_handle (struct thread_info *) override;
 };
 
 static std::string libthread_db_search_path = LIBTHREAD_DB_SEARCH_PATH;
@@ -1718,7 +1717,7 @@ thread_db_target::thread_handle_to_thread_info (const gdb_byte *thread_handle,
 
 /* Return the thread handle associated the thread_info pointer TP.  */
 
-gdb::array_view<const gdb_byte>
+gdb::span<const gdb_byte>
 thread_db_target::thread_info_to_thread_handle (struct thread_info *tp)
 {
   thread_db_thread_info *priv = get_thread_db_thread_info (tp);
@@ -1816,15 +1815,6 @@ thread_db_target::get_thread_local_address (ptid_t ptid,
     }
 
   return beneath->get_thread_local_address (ptid, lm, offset);
-}
-
-/* Implement the to_get_ada_task_ptid target method for this target.  */
-
-ptid_t
-thread_db_target::get_ada_task_ptid (long lwp, ULONGEST thread)
-{
-  /* NPTL uses a 1:1 model, so the LWP id suffices.  */
-  return ptid_t (inferior_ptid.pid (), lwp);
 }
 
 void

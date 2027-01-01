@@ -22,6 +22,7 @@
 
 /* Include this first, to pick up the <mach.h> 'thread_info' diversion.  */
 #include "gnu-nat.h"
+#include <utility>
 
 /* Mach/Hurd headers are not yet ready for C++ compilation.  */
 extern "C"
@@ -152,7 +153,7 @@ struct inf
   {
     /* Fields describing the current inferior.  */
 
-    struct proc *task;		/* The mach task.   */
+    struct proc *task;		/* The mach task.  */
     struct proc *threads;	/* A linked list of all threads in TASK.  */
 
     /* True if THREADS needn't be validated by querying the task.  We
@@ -2724,7 +2725,7 @@ static void
 check_empty (const char *args, const char *cmd_prefix)
 {
   if (args)
-    error (_("Garbage after \"%s\" command: `%s'"), cmd_prefix, args);
+    error (_("Garbage after \"%s\" command: \"%s\""), cmd_prefix, args);
 }
 
 /* Returns the alive thread named by INFERIOR_PID, or signals an error.  */
@@ -2755,9 +2756,7 @@ static void
 set_task_pause_cmd (int arg, int from_tty)
 {
   struct inf *inf = cur_inf ();
-  int old_sc = inf->pause_sc;
-
-  inf->pause_sc = arg;
+  int old_sc = std::exchange (inf->pause_sc, arg);
 
   if (old_sc == 0 && inf->pause_sc != 0)
     /* If the task is currently unsuspended, immediately suspend it,
@@ -3234,8 +3233,8 @@ The argument should be the value of the send right in the task."),
      debug running tasks.  */
   add_cmd ("noninvasive", no_class, set_noninvasive_cmd, _("\
 Set task options so that we interfere as little as possible.\n\
-This is the same as setting `task pause', `exceptions', and\n\
-`signals' to the opposite value."),
+This is the same as setting \"task pause\", \"exceptions\", and\n\
+\"signals\" to the opposite value."),
 	   &setlist);
 
   /* Commands to show information about the task's ports.  */
@@ -3261,9 +3260,9 @@ static void
 set_thread_pause_cmd (const char *args, int from_tty)
 {
   struct proc *thread = cur_thread ();
-  int old_sc = thread->pause_sc;
+  int old_sc = std::exchange (thread->pause_sc,
+			      parse_bool_arg (args, "set thread pause"));
 
-  thread->pause_sc = parse_bool_arg (args, "set thread pause");
   if (old_sc == 0 && thread->pause_sc != 0 && thread->inf->pause_sc == 0)
     /* If the task is currently unsuspended, immediately suspend it,
        otherwise wait until the next time it gets control.  */
@@ -3406,12 +3405,12 @@ Show whether the current thread is suspended while gdb has control."),
   add_cmd ("detach-suspend-count", class_run, set_thread_detach_sc_cmd, _("\
 Set the suspend count will leave on the thread when detaching.\n\
 Note that this is relative to suspend count when gdb noticed the thread;\n\
-use the `thread takeover-suspend-count' to force it to an absolute value."),
+use the \"thread takeover-suspend-count\" to force it to an absolute value."),
 	   &set_thread_cmd_list);
   add_cmd ("detach-suspend-count", no_class, show_thread_detach_sc_cmd, _("\
 Show the suspend count will leave on the thread when detaching.\n\
 Note that this is relative to suspend count when gdb noticed the thread;\n\
-use the `thread takeover-suspend-count' to force it to an absolute value."),
+use the \"thread takeover-suspend-count\" to force it to an absolute value."),
 	   &show_thread_cmd_list);
 
   cmd_list_element *set_thread_exception_port_cmd_

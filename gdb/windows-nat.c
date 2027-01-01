@@ -64,6 +64,7 @@
 #include "gdbsupport/pathstuff.h"
 #include "gdbsupport/symbol.h"
 #include "inf-loop.h"
+#include <utility>
 
 /* This comment documents high-level logic of this file.
 
@@ -289,12 +290,19 @@ bool debug_memory = false;	/* show target memory accesses */
 bool debug_exceptions = false;	/* show target exceptions */
 
 /* User options.  */
+
 static bool new_console = false;
 #ifdef __CYGWIN__
 static bool cygwin_exceptions = false;
 #endif
 static bool new_group = true;
-static bool useshell = false;		/* use shell for subprocesses */
+
+/* Use shell for subprocesses.  */
+#ifdef __CYGWIN__
+static bool useshell = false;
+#else
+static constexpr bool useshell = false;
+#endif
 
 /* See windows_nat_target::resume to understand why this is commented
    out.  */
@@ -808,7 +816,7 @@ signal_event_command (const char *args, int from_tty)
 
   if ((errno == ERANGE) || (event_id == 0) || (event_id > UINTPTR_MAX) ||
       ((HANDLE) event_id == INVALID_HANDLE_VALUE))
-    error (_("Failed to convert `%s' to event id"), args);
+    error (_("Failed to convert \"%s\" to event id"), args);
 
   SetEvent ((HANDLE) event_id);
   CloseHandle ((HANDLE) event_id);
@@ -1544,10 +1552,7 @@ windows_nat_target::get_windows_debug_event
 	  result_th->reply_later = 0;
 	}
       else
-	{
-	  continue_status = result_th->reply_later;
-	  result_th->reply_later = 0;
-	}
+	continue_status = std::exchange (result_th->reply_later, 0);
 
       /* Go back to waiting for the next event.  */
       continue_last_debug_event_main_thread
@@ -2310,8 +2315,7 @@ windows_nat_target::continue_status_for_event_detaching
      tracking thread creation events at this point.  */
   if (th != nullptr && th->reply_later != 0)
     {
-      DWORD res = th->reply_later;
-      th->reply_later = 0;
+      DWORD res = std::exchange (th->reply_later, 0);
       if (reply_later_events_left != nullptr)
 	(*reply_later_events_left)--;
       return res;
@@ -2902,7 +2906,8 @@ windows_nat_target::create_inferior (const char *exec_file,
   ensure_only_one_process ();
 
   if (!exec_file)
-    error (_("No executable specified, use `target exec'."));
+    error (_("No executable specified, use \"%ps\"."),
+	   styled_string (command_style.style (), "target exec"));
 
   const char *inferior_cwd = current_inferior ()->cwd ().c_str ();
   std::string expanded_infcwd;
@@ -2978,8 +2983,7 @@ windows_nat_target::create_inferior (const char *exec_file,
       /* Reset all Win32 environment variables to avoid leftover on next run. */
       clear_win32_environment (environ);
       /* Prepare the environment vars for CreateProcess.  */
-      old_env = environ;
-      environ = in_env;
+      old_env = std::exchange (environ, in_env);
       cygwin_internal (CW_SYNC_WINENV);
       w32_env = NULL;
     }
@@ -3425,12 +3429,6 @@ windows_nat_target::get_tib_address (ptid_t ptid, CORE_ADDR *addr)
     *addr = th->thread_local_base;
 
   return true;
-}
-
-ptid_t
-windows_nat_target::get_ada_task_ptid (long lwp, ULONGEST thread)
-{
-  return ptid_t (inferior_ptid.pid (), lwp, 0);
 }
 
 /* Implementation of the to_thread_name method.  */

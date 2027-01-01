@@ -28,6 +28,7 @@
 #include "ui.h"
 #include "cli/cli-cmds.h"
 #include "buffered-streams.h"
+#include <utility>
 
 /* These are the CLI output functions */
 
@@ -185,21 +186,6 @@ cli_ui_out::do_field_string (int fldno, int width, ui_align align,
 
   if (align != ui_noalign)
     field_separator ();
-}
-
-/* Output field containing ARGS using printf formatting in FORMAT.  */
-
-void
-cli_ui_out::do_field_fmt (int fldno, int width, ui_align align,
-			  const char *fldname, const ui_file_style &style,
-			  const char *format, va_list args)
-{
-  if (m_suppress_output)
-    return;
-
-  std::string str = string_vprintf (format, args);
-
-  do_field_string (fldno, width, align, fldname, str.c_str (), style);
 }
 
 void
@@ -479,12 +465,7 @@ cli_ui_out::~cli_ui_out ()
 ui_file *
 cli_ui_out::set_stream (struct ui_file *stream)
 {
-  ui_file *old;
-
-  old = m_streams.back ();
-  m_streams.back () = stream;
-
-  return old;
+  return std::exchange (m_streams.back (), stream);
 }
 
 bool

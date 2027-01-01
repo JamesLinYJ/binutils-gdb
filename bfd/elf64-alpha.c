@@ -202,6 +202,11 @@ struct alpha_elf_link_hash_table
      should be regenerated if this doesn't match.  */
   int relax_trip;
 
+  /* True once relaxation has reached its second pass.  ld may rerun
+     relaxation from pass 0, but .got subsections must not be merged
+     after GPREL relocs exist.  */
+  bool no_got_merge;
+
   /* The part of the size of .rela.iplt that is due to data references to
      an IFUNC, counted once the sections that survive into the output are
      known.  The rest comes from got entries and is recomputed whenever the
@@ -1802,7 +1807,7 @@ elf64_alpha_sort_relocs_p (asection *sec)
 
 static bool
 elf64_alpha_ifunc_p (struct alpha_elf_link_hash_entry *h,
-		     Elf_Internal_Sym *sym)
+		     const Elf_Internal_Sym *sym)
 {
   if (h != NULL)
     return h->root.type == STT_GNU_IFUNC && h->root.def_regular;
@@ -1826,7 +1831,7 @@ elf64_alpha_ifunc_reloc_p (unsigned long r_type)
 
 static bool
 elf64_alpha_ifunc_irelplt_p (struct alpha_elf_link_hash_entry *h,
-			     Elf_Internal_Sym *sym,
+			     const Elf_Internal_Sym *sym,
 			     struct bfd_link_info *info)
 {
   if (!elf64_alpha_ifunc_p (h, sym) || bfd_link_pic (info))
@@ -2109,7 +2114,7 @@ elf64_alpha_check_relocs (bfd *abfd, struct bfd_link_info *info,
 
       unsigned long r_symndx, r_type;
       struct alpha_elf_link_hash_entry *h;
-      Elf_Internal_Sym *isym;
+      const Elf_Internal_Sym *isym;
       unsigned int gotent_flags;
       bool maybe_dynamic;
       unsigned int need;
@@ -3457,10 +3462,9 @@ elf64_alpha_relax_opt_call (struct alpha_relax_info *info, bfd_vma symval)
 	}
       else
 	{
-	  tsec_relocs = (_bfd_elf_link_read_relocs
-			 (info->abfd, info->tsec, NULL,
-			 (Elf_Internal_Rela *) NULL,
-			 info->link_info->keep_memory));
+	  tsec_relocs
+	    = _bfd_elf_link_read_relocs (info->abfd, info->tsec, NULL, NULL,
+					 info->link_info->keep_memory);
 	  if (tsec_relocs == NULL)
 	    return 0;
 	  tsec_relend = tsec_relocs + info->tsec->reloc_count;
@@ -4051,6 +4055,9 @@ elf64_alpha_relax_section (bfd *abfd, asection *sec,
   BFD_ASSERT (is_alpha_elf (abfd));
   relax_pass = link_info->relax_pass;
 
+  if (relax_pass != 0)
+    htab->no_got_merge = true;
+
   /* Make sure our GOT and PLT tables are up-to-date.  */
   if (htab->relax_trip != link_info->relax_trip)
     {
@@ -4058,10 +4065,10 @@ elf64_alpha_relax_section (bfd *abfd, asection *sec,
 
       /* This should never fail after the initial round, since the only error
 	 is GOT overflow, and relaxation only shrinks the table overall.
-	 However, we may only merge got sections during the first pass.  If
-	 we merge sections after we've created GPREL relocs, the GP for the
+	 However, we may only merge got sections before GPREL relocs have
+	 been created.  If we merge sections afterwards, the GP for the
 	 merged section backs up which may put the relocs out of range.  */
-      if (!elf64_alpha_size_got_sections (link_info, relax_pass == 0))
+      if (!elf64_alpha_size_got_sections (link_info, !htab->no_got_merge))
 	abort ();
       if (elf_hash_table (link_info)->dynamic_sections_created)
 	{
@@ -4075,9 +4082,9 @@ elf64_alpha_relax_section (bfd *abfd, asection *sec,
   local_got_entries = alpha_elf_tdata(abfd)->local_got_entries;
 
   /* Load the relocations for this section.  */
-  internal_relocs = (_bfd_elf_link_read_relocs
-		     (abfd, sec, NULL, (Elf_Internal_Rela *) NULL,
-		      link_info->keep_memory));
+  internal_relocs
+    = _bfd_elf_link_read_relocs (abfd, sec, NULL, NULL,
+				 link_info->keep_memory);
   if (internal_relocs == NULL)
     return false;
 
@@ -4452,7 +4459,7 @@ elf64_alpha_relocate_section_r (struct bfd_link_info *info ATTRIBUTE_UNUSED,
 static const char *
 elf64_alpha_sym_name (bfd *abfd, Elf_Internal_Shdr *symtab_hdr,
 		      struct alpha_elf_link_hash_entry *h,
-		      Elf_Internal_Sym *sym, asection *sec)
+		      const Elf_Internal_Sym *sym, asection *sec)
 {
   if (h != NULL)
     return h->root.root.root.string;
@@ -4533,7 +4540,7 @@ elf64_alpha_relocate_section (struct bfd_link_info *info,
       bfd_reloc_status_type r;
       reloc_howto_type *howto;
       unsigned long r_symndx;
-      Elf_Internal_Sym *sym = NULL;
+      const Elf_Internal_Sym *sym = NULL;
       asection *sec = NULL;
       bfd_vma value;
       bfd_vma addend;
@@ -5767,11 +5774,10 @@ elf64_alpha_final_link (bfd *abfd, struct bfd_link_info *info)
     {
       _bfd_error_handler
 	/* xgettext:c-format */
-	(_("%pB: internal error: %lu .rela.iplt entries were reserved but "
-	   "%lu were written"),
-	 abfd,
-	 (unsigned long) (irelplt->size / sizeof (Elf64_External_Rela)),
-	 (unsigned long) irelplt->reloc_count);
+	(_("%pB: internal error: %" PRIu64 " .rela.iplt entries were reserved"
+	   " but %u were written"),
+	 abfd, (uint64_t) irelplt->size / sizeof (Elf64_External_Rela),
+	 irelplt->reloc_count);
       bfd_set_error (bfd_error_bad_value);
       return false;
     }

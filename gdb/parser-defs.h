@@ -26,6 +26,7 @@
 #include "expression.h"
 #include "symtab.h"
 #include "expop.h"
+#include <utility>
 
 struct block;
 struct language_defn;
@@ -177,8 +178,7 @@ struct parser_state : public expr_builder
 
   int end_arglist ()
   {
-    int val = arglist_len;
-    arglist_len = m_funcall_chain.back ();
+    int val = std::exchange (arglist_len, m_funcall_chain.back ());
     m_funcall_chain.pop_back ();
     return val;
   }
@@ -328,6 +328,14 @@ private:
   /* Stack of operations.  */
   std::vector<expr::operation_up> m_operations;
 };
+
+/* Return the type table for the architecture associated to PS.  */
+
+static inline const struct builtin_type *
+parse_type (parser_state *ps)
+{
+  return builtin_type (ps->gdbarch ());
+}
 
 /* A string token, either a char-string or bit-string.  Char-strings are
    used, for example, for the names of symbols.  */

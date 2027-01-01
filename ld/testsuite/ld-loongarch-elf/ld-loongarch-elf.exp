@@ -19,8 +19,80 @@
 # MA 02110-1301, USA.
 #
 
+proc run_eh_frame_discard_test {} {
+  global as
+  global ld
+  global srcdir
+  global subdir
+  global runtests
+
+  set testname "eh-frame-discard"
+  if ![runtest_file_p $runtests $testname] then {
+    return
+  }
+
+  if { ![ld_assemble $as "$srcdir/$subdir/$testname.s" \
+			 tmpdir/$testname.o]
+      || ![ld_link $ld tmpdir/$testname-r.o \
+		   "tmpdir/$testname.o -r --gc-sections -e main"]
+      || ![ld_link $ld tmpdir/$testname.exe \
+		   "tmpdir/$testname-r.o --gc-sections -e main"] } {
+    fail $testname
+  } else {
+    pass $testname
+  }
+}
+
+proc run_eh_frame_uleb_range_test {} {
+  global as
+  global ld
+  global srcdir
+  global subdir
+  global runtests
+
+  set testname "eh-frame-uleb-range"
+  if ![runtest_file_p $runtests $testname] then {
+    return
+  }
+
+  if { ![ld_assemble $as \
+	   "$srcdir/$subdir/reloc-offset-eh-frame-uleb.s" \
+	   tmpdir/reloc-offset-eh-frame-uleb.o]
+      || ![ld_link $ld tmpdir/reloc-offset-eh-frame-uleb.exe \
+		   "tmpdir/reloc-offset-eh-frame-uleb.o --gc-sections -e keep --no-relax"] } {
+    fail $testname
+    return
+  }
+
+  set objdump_output [run_host_cmd "objdump" \
+		      "--dwarf=frames tmpdir/reloc-offset-eh-frame-uleb.exe"]
+  if { ![regexp "DW_CFA_def_cfa_offset: 120" $objdump_output] } {
+    fail $testname
+  } else {
+    pass $testname
+  }
+}
+
 if [istarget loongarch*-*-*] {
   run_dump_test "dtprel"
+  run_dump_test "local-label-function-sym"
+  run_dump_test "reloc-offset"
+  run_dump_test "reloc-offset-leb"
+  run_dump_test "reloc-uleb128-5"
+  run_dump_test "reloc-offset-dynamic-relative-32"
+  run_dump_test "reloc-offset-dynamic-jump-slot-32"
+  run_dump_test "reloc-offset-dynamic-irelative-32"
+  run_dump_test "reloc-offset-dynamic-relative-64"
+  run_dump_test "reloc-offset-dynamic-jump-slot-64"
+  run_dump_test "reloc-offset-dynamic-irelative-64"
+  run_dump_test "relax-align-range"
+  run_dump_test "relax-align-symbol-range"
+  run_dump_test "relax-align-range-ld-r"
+  run_dump_test "relax-align-symbol-range-ld-r"
+  run_dump_test "relax-align-addend-underflow"
+  run_dump_test "relax-align-addend-overflow"
+  run_eh_frame_discard_test
+  run_eh_frame_uleb_range_test
 }
 
 if [istarget "loongarch64-*-*"] {
@@ -28,7 +100,10 @@ if [istarget "loongarch64-*-*"] {
     run_dump_test "syscall"
     run_dump_test "disas-jirl"
     run_dump_test "local-ifunc-reloc"
+    run_dump_test "ifunc-debug-nonalloc"
+    run_dump_test "ifunc-note-nonalloc"
     run_dump_test "anno-sym"
+    run_dump_test "reloc-addend"
     run_dump_test "pcala64"
     run_dump_test "overflow_s_10_5"
     run_dump_test "overflow_s_10_12"
@@ -54,6 +129,7 @@ if [istarget "loongarch64-*-*"] {
     run_dump_test "relax-sym-size-1"
     run_dump_test "relax-sym-size-2"
     run_dump_test "check_got_relax"
+    run_dump_test "unresolved-ignore-all"
 
     # Tidy up, to not leave huge intermediate files.
     remote_file host delete tmpdir/relax-medium-call.o
@@ -145,6 +221,24 @@ if [istarget "loongarch64-*-*"] {
 	   ] \
       ]
 
+  run_ld_link_exec_tests [list \
+	[list \
+	    "get tls_var_pcaddi test" \
+	    "-mno-relax" \
+	    "" \
+	    { tls-got_pcaddi.s get-tls_var_pcaddi.c} \
+	    "tls-got_pcaddi" \
+	    "tls-got.out" \
+	] \
+	[list \
+	    "get tls_got test" \
+	    "-mno-relax" \
+	    "" \
+	    { tls-got.s get-tls_var.c} \
+	    "tls-got" \
+	    "tls-got.out" \
+	] \
+    ]
 
   run_ld_link_exec_tests [list \
 	[list \
@@ -229,6 +323,7 @@ if [istarget "loongarch64-*-*"] {
     run_dump_test "weak-undef-hidden-shared"
     run_dump_test "overflow_32_pcrel"
     run_dump_test "underflow_32_pcrel"
+    run_dump_test "dynamic-branch-no-plt"
   }
 
   if [check_pie_support] {

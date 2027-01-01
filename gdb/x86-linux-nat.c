@@ -146,15 +146,6 @@ x86_linux_nat_target::disable_btrace (struct btrace_target_info *tinfo)
     error (_("Could not disable branch tracing."));
 }
 
-/* Teardown branch tracing.  */
-
-void
-x86_linux_nat_target::teardown_btrace (struct btrace_target_info *tinfo)
-{
-  /* Ignore errors.  */
-  linux_disable_btrace (tinfo);
-}
-
 enum btrace_error
 x86_linux_nat_target::read_btrace (struct btrace_data *data,
 				   struct btrace_target_info *btinfo,
@@ -259,7 +250,7 @@ x86_linux_store_ssp (const regcache *regcache, const int tid)
 
 static void
 i386_supply_tls_regs (regcache *regcache, int regnum,
-		      gdb::array_view<user_desc> buffer)
+		      gdb::span<user_desc> buffer)
 {
   gdb_assert (buffer.size () == 3);
 
@@ -267,7 +258,7 @@ i386_supply_tls_regs (regcache *regcache, int regnum,
     {
       if (regnum == -1 || regnum == I386_LINUX_TLS_GDT_0 + i)
 	regcache->raw_supply (I386_LINUX_TLS_GDT_0 + i,
-			      buffer.slice (i, 1).data ());
+			      buffer.subspan (i, 1).data ());
     }
 }
 
@@ -276,7 +267,7 @@ i386_supply_tls_regs (regcache *regcache, int regnum,
 
 static void
 i386_collect_tls_regs (regcache *regcache, int regnum,
-			gdb::array_view<user_desc> buffer)
+			gdb::span<user_desc> buffer)
 {
   gdb_assert (buffer.size () == 3);
 
@@ -284,7 +275,7 @@ i386_collect_tls_regs (regcache *regcache, int regnum,
     {
       if (regnum == -1 || regnum == I386_LINUX_TLS_GDT_0 + i)
 	regcache->raw_collect (I386_LINUX_TLS_GDT_0 + i,
-			       buffer.slice (i, 1).data ());
+			       buffer.subspan (i, 1).data ());
     }
 }
 
@@ -300,7 +291,7 @@ i386_fetch_tls_regs (regcache *regcache, int tid, int regnum)
   i386_supply_tls_regs (regcache, regnum, tls_ud);
 }
 
-/* See x86-linux-nat.h.   */
+/* See x86-linux-nat.h.  */
 
 void
 i386_store_tls_regs (regcache *regcache, int tid, int regnum)

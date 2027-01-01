@@ -142,6 +142,7 @@ cpp_line (void)
   const char *s = rclex_tok;
   int line;
   char *send, *fn;
+  const char *quote;
   size_t len, mlen;
 
   ++s;
@@ -215,13 +216,13 @@ cpp_line (void)
     return;
 
   ++s;
-  send = strchr (s, '"');
-  if (send == NULL)
+  quote = strchr (s, '"');
+  if (quote == NULL)
     return;
 
-  fn = xmalloc (send - s + 1);
-  strncpy (fn, s, send - s);
-  fn[send - s] = '\0';
+  fn = xmalloc (quote - s + 1);
+  strncpy (fn, s, quote - s);
+  fn[quote - s] = '\0';
 
   free (rc_filename);
   rc_filename = fn;
@@ -235,6 +236,7 @@ cpp_line (void)
   /* Allow the initial file, regardless of name.  Suppress all other
      files if they end in ".h" (this allows included "*.rc").  */
   if (strcmp (initial_fn, fn) == 0
+      || strlen (fn) < 2
       || strcmp (fn + strlen (fn) - 2, ".h") != 0)
     suppress_cpp_data = 0;
   else

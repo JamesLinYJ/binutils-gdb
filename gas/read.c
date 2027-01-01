@@ -1866,7 +1866,11 @@ s_comm_internal (int param,
 	     name, (long) size, (long) temp);
 
   if (comm_parse_extra != NULL)
-    symbolP = (*comm_parse_extra) (param, symbolP, size);
+    {
+      symbolP = (*comm_parse_extra) (param, symbolP, size);
+      if (symbolP == NULL)
+	goto out;
+    }
   else
     {
       S_SET_VALUE (symbolP, size);
@@ -3279,7 +3283,7 @@ do_repeat (size_t count, const char *start, const char *end,
 		  break;
 
 		case '+':
-		  snprintf (scratch, ARRAY_SIZE (scratch), "%zu", done);
+		  bfd_snprintf (scratch, ARRAY_SIZE (scratch), "%zu", done);
 		  sb_add_string (&processed, scratch);
 		  ptr = bs + 2;
 		  break;

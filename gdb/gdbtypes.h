@@ -41,7 +41,7 @@
    written such that they can be used as both rvalues and lvalues.
  */
 
-#include "gdbsupport/array-view.h"
+#include "gdbsupport/span.h"
 #include <optional>
 #include "gdbsupport/enum-flags.h"
 #include "dwarf2.h"
@@ -218,7 +218,7 @@ struct variant_part;
 struct variant : allocate_on_obstack<variant>
 {
   /* The discriminant ranges for this variant.  */
-  gdb::array_view<discriminant_range> discriminants;
+  gdb::span<discriminant_range> discriminants;
 
   /* The fields controlled by this variant.  This is inclusive on
      the low end and exclusive on the high end.  A variant may not
@@ -228,7 +228,7 @@ struct variant : allocate_on_obstack<variant>
   int last_field;
 
   /* Variant parts controlled by this variant.  */
-  gdb::array_view<variant_part> parts;
+  gdb::span<variant_part> parts;
 
   /* Return true if this is the default variant.  The default
      variant can be recognized because it has no associated
@@ -261,7 +261,7 @@ struct variant_part : allocate_on_obstack<variant_part>
 
   /* The variants that are controlled by this variant part.  Note
      that these will always be sorted by field number.  */
-  gdb::array_view<variant> variants;
+  gdb::span<variant> variants;
 };
 
 
@@ -295,7 +295,7 @@ union dynamic_prop_data
      used to control which fields end up in the final type during
      dynamic type resolution.  */
 
-  const gdb::array_view<variant_part> *variant_parts;
+  const gdb::span<variant_part> *variant_parts;
 
   /* Once a variant type is resolved, we may want to be able to go
      from the resolved type to the original type.  In this case we
@@ -380,14 +380,14 @@ struct dynamic_prop
     m_data.baton = baton;
   }
 
-  const gdb::array_view<variant_part> *variant_parts () const
+  const gdb::span<variant_part> *variant_parts () const
   {
     gdb_assert (m_kind == PROP_VARIANT_PARTS);
 
     return m_data.variant_parts;
   }
 
-  void set_variant_parts (gdb::array_view<variant_part> *variant_parts)
+  void set_variant_parts (gdb::span<variant_part> *variant_parts)
   {
     m_kind = PROP_VARIANT_PARTS;
     m_data.variant_parts = variant_parts;
@@ -738,17 +738,6 @@ struct field
   void set_virtual ()
   { m_virtual = true; }
 
-  /* True if this field is 'ignored'.  */
-  bool is_ignored () const
-  { return m_ignored; }
-
-  /* Set the field's "ignored" flag.  Note that the 'ignored' bit is
-     deprecated.  It was used by some unknown stabs generator, and has
-     been replaced by the optimized-out approach -- however, it
-     remains because the stabs reader was never updated.  */
-  void set_ignored ()
-  { m_ignored = true; }
-
   union field_location m_loc;
 
   /* For a function or member type, this is 1 if the argument is
@@ -760,8 +749,6 @@ struct field
 
   /* Whether the field is 'virtual'.  */
   bool m_virtual : 1;
-  /* Whether the field is 'ignored'.  */
-  bool m_ignored : 1;
 
   /* Discriminant for union field_location.  */
 
@@ -1122,10 +1109,10 @@ struct type
     return this->fields ()[idx];
   }
 
-  /* Return an array view of the fields.  */
-  gdb::array_view<struct field> fields () const
+  /* Return a span of the fields.  */
+  gdb::span<struct field> fields () const
   {
-    return gdb::make_array_view (this->main_type->flds_bnds.fields,
+    return gdb::make_span (this->main_type->flds_bnds.fields,
 				 num_fields ());
   }
 
@@ -1702,7 +1689,7 @@ struct fn_field
 {
   /* This is the mangled name which we can look up to find the
      address of the method (FIXME: it would be cleaner to have a
-     pointer to the struct symbol here instead).   */
+     pointer to the struct symbol here instead).  */
 
   const char *physname;
 
@@ -1849,27 +1836,6 @@ struct cplus_struct_type
 
     struct symbol **template_arguments;
   };
-
-/* Struct used to store conversion rankings.  */
-
-struct rank
-  {
-    short rank;
-
-    /* When two conversions are of the same type and therefore have
-       the same rank, subrank is used to differentiate the two.
-
-       Eg: Two derived-class-pointer to base-class-pointer conversions
-       would both have base pointer conversion rank, but the
-       conversion with the shorter distance to the ancestor is
-       preferable.  'subrank' would be used to reflect that.  */
-
-    short subrank;
-  };
-
-/* Used for ranking a function for overload resolution.  */
-
-using badness_vector = std::vector<rank>;
 
 /* GNAT Ada-specific information for various Ada types.  */
 
@@ -2508,8 +2474,6 @@ extern struct type *make_unqualified_type (struct type *);
 
 extern struct type *make_atomic_type (struct type *);
 
-extern void replace_type (struct type *, struct type *);
-
 extern struct type *make_type_with_harvard_address_space
   (struct type *type, enum harvard_address_space aspace);
 
@@ -2526,7 +2490,7 @@ extern struct type *lookup_methodptr_type (struct type *);
 
 extern void smash_to_method_type (struct type *type, struct type *self_type,
 				  struct type *to_type,
-				  gdb::array_view<struct field> args,
+				  gdb::span<struct field> args,
 				  int varargs);
 
 extern void smash_to_methodptr_type (struct type *, struct type *);
@@ -2701,7 +2665,7 @@ extern CORE_ADDR get_pointer_type_max (struct type *);
    memory).  In this situation, 'is_dynamic_type' will still return
    true for the return value of this function.  */
 extern struct type *resolve_dynamic_type
-  (struct type *type, gdb::array_view<const gdb_byte> valaddr,
+  (struct type *type, gdb::span<const gdb_byte> valaddr,
    CORE_ADDR addr, const frame_info_ptr *frame = nullptr);
 
 /* Predicate if the type has dynamic values, which are not resolved yet.
@@ -2754,7 +2718,7 @@ extern struct type *check_typedef (struct type *);
 extern char *gdb_mangle_name (struct type *, int, int);
 
 /* Lookup a typedef or primitive type named NAME, visible in lexical block
-   BLOCK.  If NOERR is nonzero, return zero if NAME is not suitably
+   BLOCK.  If NOERR is true, return nullptr if NAME is not suitably
    defined.
 
    If this function finds a suitable type then check_typedef is called on
@@ -2762,9 +2726,8 @@ extern char *gdb_mangle_name (struct type *, int, int);
    then the length of the type will be correct.  The original typedef will
    still be returned, not the result of calling check_typedef.  */
 
-extern struct type *lookup_typename (const struct language_defn *language,
-				     const char *name,
-				     const struct block *block, int noerr);
+extern type *lookup_typename (const language_defn *language, const char *name,
+			      const block *block, bool noerr);
 
 extern struct type *lookup_template_type (const char *, struct type *,
 					  const struct block *);
@@ -2809,6 +2772,27 @@ extern int is_public_ancestor (struct type *, struct type *);
 extern int is_unique_ancestor (struct type *, struct value *);
 
 /* Overload resolution */
+
+/* Struct used to store conversion rankings.  */
+
+struct rank
+{
+  short rank;
+
+  /* When two conversions are of the same type and therefore have
+     the same rank, subrank is used to differentiate the two.
+
+     Eg: Two derived-class-pointer to base-class-pointer conversions
+     would both have base pointer conversion rank, but the
+     conversion with the shorter distance to the ancestor is
+     preferable.  'subrank' would be used to reflect that.  */
+
+  short subrank;
+};
+
+/* Used for ranking a function for overload resolution.  */
+
+using badness_vector = std::vector<rank>;
 
 /* Badness if parameter list length doesn't match arg list length.  */
 extern const struct rank LENGTH_MISMATCH_BADNESS;
@@ -2872,8 +2856,8 @@ extern int compare_ranks (struct rank a, struct rank b);
 extern int compare_badness (const badness_vector &,
 			    const badness_vector &);
 
-extern badness_vector rank_function (gdb::array_view<type *> parms,
-				     gdb::array_view<value *> args,
+extern badness_vector rank_function (gdb::span<type *> parms,
+				     gdb::span<value *> args,
 				     bool varargs = false);
 
 extern struct rank rank_one_type (struct type *, struct type *,
